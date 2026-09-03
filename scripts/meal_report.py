@@ -36,7 +36,14 @@ WINDOW_MINUTES = 45
 # the same cat+bowl combo) for a pair to count as an actual "diner" of that meal. Filters out
 # noise from a single brief/low-confidence sighting being promoted into "this cat also ate" —
 # calibrate alongside the color thresholds below if it feels too strict/loose.
-MIN_DINER_WEIGHT = 3.0
+#
+# Lowered from 3.0 on 2026-09-03: a genuine, visually-confirmed 7s meal from the black cat
+# (right_bowl, confidence 0.27 -> weight 1.89) was being dropped. At the confidence levels IR
+# mode actually produces for the black cat near the IR_BRIGHTNESS_THRESHOLD boundary (~0.15-0.3),
+# 3.0 effectively demanded 10-20s of dwell time, which doesn't match how fast this cat eats. 1.5
+# was picked because every other (cat, bowl) pair seen so far lands either well below (<1.3, real
+# pass-throughs) or well above (>3, real meals) — nothing else sits in the 1.5-3.0 gap yet.
+MIN_DINER_WEIGHT = 1.5
 
 # Where to reach the Frigate API. Inside the container (docker exec) this is always
 # localhost:5000 — the internal, unauthenticated port, reachable only from inside the
