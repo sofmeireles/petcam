@@ -1,34 +1,78 @@
-import EventClip from "./EventClip";
-import { bowlLabel, catLabel, statusLabel } from "../labels";
+import { Link } from "react-router-dom";
+import CatAvatar from "./CatAvatar";
+import { plateLabel } from "../labels";
+import { badgeText, catRows, mealState } from "../mealState";
+import useMinuteTick from "../useMinuteTick";
 
-export default function MealCard({ meal }) {
+function catSubtitle(cat) {
+  if (!cat.ate) return "ainda não comeu";
+  if (cat.mismatch) return `trocou! comeu no ${plateLabel(cat.bowl)}`;
+  return `${plateLabel(cat.bowl)} · o dele`;
+}
+
+export default function MealCard({ meal, compact = false }) {
+  useMinuteTick(); // keeps the overdue duration live for missed meals
+  const state = mealState(meal);
+  const badge = badgeText(meal);
+  const cats = catRows(meal);
+  const showCats = !compact && (state === "both" || state === "one");
+
+  const className = [
+    "meal-card",
+    compact ? "meal-card--compact" : "meal-card--full",
+    `meal-card--${state}`,
+  ].join(" ");
+
   return (
-    <div className={`meal-card meal-card--${meal.status}`}>
-      <div className="meal-card__header">
-        <span className="meal-card__time">{meal.time}</span>
-        <span className="meal-card__status">{statusLabel(meal.status)}</span>
-      </div>
-
-      {meal.status === "pending" && (
-        <p className="meal-card__body">Ainda não chegou a hora desta refeição.</p>
-      )}
-      {meal.status === "missed" && <p className="meal-card__body">Ninguém comeu.</p>}
-      {meal.status === "eaten" && (
-        <p className="meal-card__body">
-          {catLabel(meal.cat)} comeu do {bowlLabel(meal.bowl)}.
-          {meal.mismatch && (
-            <span className="meal-card__mismatch"> ⚠ contraria o padrão treinado</span>
+    <Link className={className} to={`/meal/${meal.date}/${meal.time}`}>
+      {compact ? (
+        <div className="meal-card__compact-row">
+          <span className="meal-card__compact-time">{meal.time}</span>
+          <div className="meal-card__compact-cats">
+            {state === "pending" && <span className="meal-card__compact-dash">—</span>}
+            {cats.map((cat) =>
+              cat.ate ? (
+                <CatAvatar key={cat.id} cat={cat} size={18} />
+              ) : state !== "pending" ? (
+                <span key={cat.id} className="meal-card__miss" style={{ borderColor: cat.dotColor, color: cat.dotColor }}>
+                  !
+                </span>
+              ) : null,
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="meal-card__full">
+          <div className="meal-card__header">
+            <span className="meal-card__time">{meal.time}</span>
+            {badge && <span className="meal-card__badge">{badge}</span>}
+          </div>
+          {state === "missed" && <div className="meal-card__missed-title">NINGUÉM APARECEU!</div>}
+          {state === "pending" && <div className="meal-card__pending-text">A hora ainda não chegou.</div>}
+          {showCats && (
+            <div className="meal-card__cats">
+              {cats.map((cat) =>
+                cat.ate ? (
+                  <div className="cat-chip" key={cat.id}>
+                    <CatAvatar cat={cat} size={32} />
+                    <div className="cat-chip__text">
+                      <span className="cat-chip__name">{cat.name}</span>
+                      <span className={cat.mismatch ? "cat-chip__subtitle cat-chip__subtitle--mismatch" : "cat-chip__subtitle"}>
+                        {catSubtitle(cat)}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="cat-absent" key={cat.id}>
+                    <span className="cat-absent__name">{cat.name}</span>
+                    <span className="cat-absent__text">ainda não comeu</span>
+                  </div>
+                ),
+              )}
+            </div>
           )}
-        </p>
-      )}
-
-      {meal.events?.length > 0 && (
-        <div className="meal-card__events">
-          {meal.events.map((event) => (
-            <EventClip key={event.event_id} event={event} mediaExpired={meal.media_expired} />
-          ))}
         </div>
       )}
-    </div>
+    </Link>
   );
 }

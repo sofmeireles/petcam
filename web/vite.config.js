@@ -4,6 +4,14 @@ import { VitePWA } from "vite-plugin-pwa";
 
 // https://vite.dev/config/
 export default defineConfig({
+  server: {
+    // Lets `npm run dev` hit the real API/media through the compose stack's nginx (port
+    // 8080) with hot-reload, instead of only working once built and served by that nginx.
+    proxy: {
+      "/api": "http://127.0.0.1:8080",
+      "/media": "http://127.0.0.1:8080",
+    },
+  },
   plugins: [
     react(),
     VitePWA({
@@ -12,6 +20,10 @@ export default defineConfig({
       // should be captured by the service worker's precache/runtime cache.
       workbox: {
         navigateFallbackDenylist: [/^\/api\//, /^\/media\//],
+        // Default globPatterns skip woff/woff2 — without this the self-hosted Archivo
+        // Black/Space Mono files (see src/main.jsx) are fetched on first paint but never
+        // precached, so a fully-offline install would fall back to a system font.
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2}"],
       },
       manifest: {
         name: "petcam",
@@ -20,8 +32,8 @@ export default defineConfig({
         start_url: "/",
         scope: "/",
         display: "standalone",
-        background_color: "#0f1420",
-        theme_color: "#1f2937",
+        background_color: "#d9d2c4",
+        theme_color: "#d9d2c4",
         icons: [
           { src: "/pwa-192.png", sizes: "192x192", type: "image/png" },
           { src: "/pwa-512.png", sizes: "512x512", type: "image/png" },

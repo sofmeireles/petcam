@@ -51,6 +51,11 @@ class MealRepository
         bowl: entry && entry["bowl"],
         mismatch: entry ? !!entry["mismatch"] : false,
         event_count: entry ? (entry["events"] || []).size : 0,
+        # Every cat that actually ate this meal, one entry per (cat, bowl) — see
+        # meal_report.py's diner aggregation. Needed to tell "both cats ate" apart from "one
+        # cat ate twice" (the top-level cat/bowl/mismatch above only carries the top diner),
+        # which the app's per-cat cards and "esta semana" grid both depend on.
+        diners: diners_for(entry),
       }
 
       if with_events
@@ -70,6 +75,22 @@ class MealRepository
 
       meal_at = Time.parse("#{date_str} #{time_str}")
       Time.now < meal_at ? "pending" : "missed"
+    end
+
+    # Guarantees status == "eaten" implies diners.size >= 1 (never an empty array for a meal
+    # that happened), so the frontend can derive "one"/"both" without a degenerate case.
+    def diners_for(entry)
+      return [] unless entry && entry["ate"]
+
+      raw = entry["diners"]
+      if raw.is_a?(Array) && raw.any?
+        raw.map { |d| { cat: d["cat"], bowl: d["bowl"], mismatch: !!d["mismatch"] } }
+      else
+        # Older records (written before diners existed) or meal_report.py's fallback path
+        # (no event had both cat AND zone confidently identified) only carry the top-level
+        # cat/bowl/mismatch — synthesize a single diner from those instead of losing the meal.
+        [{ cat: entry["cat"], bowl: entry["bowl"], mismatch: !!entry["mismatch"] }]
+      end
     end
 
     def build_event(event)

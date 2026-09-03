@@ -1,39 +1,24 @@
 // Display labels for the raw values coming from the API (which mirror
 // scripts/meal_report.py's vocabulary — see EXPECTED_CAT / LEFT_BOWL / RIGHT_BOWL there).
 
-const CATS = {
-  "orange/white": "laranja/branco",
-  black: "preto",
-};
-
 const BOWLS = {
   left_bowl: "prato esquerdo",
   right_bowl: "prato direito",
 };
 
-export function catLabel(cat) {
-  return cat ? CATS[cat] || cat : "gato não identificado";
-}
-
-export function bowlLabel(bowl) {
+export function plateLabel(bowl) {
   return bowl ? BOWLS[bowl] || bowl : "prato não identificado";
 }
 
-const STATUSES = {
-  eaten: "comeu",
-  pending: "a caminho",
-  missed: "não comeu",
-};
+const WEEKDAYS = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SAB"];
+const MONTHS = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
 
-export function statusLabel(status) {
-  return STATUSES[status] || status;
+// "QUI · 3 SET" — header/day-block label style from the design.
+export function fmtDateLabel(d) {
+  return `${WEEKDAYS[d.getDay()]} · ${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
 export function formatDate(dateStr) {
   const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("pt-PT", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  });
+  return fmtDateLabel(new Date(y, m - 1, d));
 }

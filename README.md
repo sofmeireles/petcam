@@ -198,9 +198,15 @@ tailscale serve  →  127.0.0.1:8080
 
 - **`api/`** — Rails 8 API-only, sem ActiveRecord/BD: `app/models/meal_repository.rb` lê e faz
   cache de `/data/meals.json` (invalidada pelo mtime do ficheiro). Rotas em `/api/status`,
-  `/api/meals` e `/api/meals/:date` (ver `api/config/routes.rb`).
+  `/api/meals` e `/api/meals/:date` (ver `api/config/routes.rb`). Cada refeição inclui `diners`
+  (um por gato que efetivamente comeu, com `cat`/`bowl`/`mismatch`) — é o que distingue "os dois
+  comeram" de "um comeu duas vezes"; garantido não-vazio sempre que `status == "eaten"`.
 - **`web/`** — Vite + React + `vite-plugin-pwa` (manifest + service worker, instalável no
-  telemóvel). Ecrãs: "Hoje", "Histórico" e o dia/refeição em detalhe (com o clip inline).
+  telemóvel; Archivo Black/Space Mono self-hosted via `@fontsource`, precacheados para
+  funcionarem offline). Design em `design_handoff_petcam/` (protótipo de referência, não é
+  código a copiar). Ecrãs: "Hoje" (cartões do dia + mini-dashboard da semana), "Histórico"
+  (lista por dia com date-picker) e o detalhe de uma refeição (foto + clip por gato, com
+  lightbox).
 - Sem base de dados na v1 — se mais tarde forem precisas estatísticas a sério, considerar migrar
   para SQLite.
 
