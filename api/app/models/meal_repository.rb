@@ -1,0 +1,114 @@
+# MealRepository — reads the meal history written by scripts/meal_report.py from
+# MEAL_HISTORY_JSON (mounted read-only, see docker-compose.yml) and shapes it for the API.
+#
+# Not an ActiveRecord model — this app has no database (see --skip-active-record in the
+# README). The JSON file is the source of truth; this class only adds a thin read/cache
+# layer and fills in the days/meal times that don't have a record yet (so "hasn't happened
+# yet" and "nobody ate" are distinguishable — see #status_for).
+class MealRepository
+  HISTORY_PATH = ENV.fetch("MEAL_HISTORY_JSON", "/data/meals.json")
+
+  # Must match MEAL_TIMES in scripts/meal_report.py.
+  MEAL_TIMES = ["07:00", "16:00"].freeze
+
+  # Must match record.alerts.retain.days / snapshots.retain.default in config/config.yml —
+  # clips and snapshots older than this no longer exist on the Frigate side.
+  MEDIA_RETENTION_DAYS = 7
+
+  class << self
+    # Summary (no per-event detail) for every meal slot between from_date and to_date,
+    # inclusive, oldest first.
+    def between(from_date, to_date)
+      (from_date..to_date).flat_map { |date| meal_slots(date, with_events: false) }
+    end
+
+    # Full detail (including per-event snapshot/clip URLs) for every meal slot of one day.
+    def for_date(date)
+      meal_slots(date, with_events: true)
+    end
+
+    def last_updated_at
+      current_mtime
+    end
+
+    private
+
+    def meal_slots(date, with_events:)
+      history = load_history
+      date_str = date.strftime("%Y-%m-%d")
+      MEAL_TIMES.map do |time_str|
+        entry = history["#{date_str} #{time_str}"]
+        build_meal(date, date_str, time_str, entry, with_events: with_events)
+      end
+    end
+
+    def build_meal(date, date_str, time_str, entry, with_events:)
+      meal = {
+        date: date_str,
+        time: time_str,
+        status: status_for(date_str, time_str, entry),
+        cat: entry && entry["cat"],
+        bowl: entry && entry["bowl"],
+        mismatch: entry ? !!entry["mismatch"] : false,
+        event_count: entry ? (entry["events"] || []).size : 0,
+      }
+
+      if with_events
+        meal[:media_expired] = date < (Date.today - MEDIA_RETENTION_DAYS)
+        meal[:events] = ((entry && entry["events"]) || []).map { |event| build_event(event) }
+      end
+
+      meal
+    end
+
+    # "eaten" when the script recorded activity at the bowl; "pending" when the meal time
+    # hasn't arrived yet and there's simply nothing to report; "missed" when the time has
+    # passed with no recorded activity — the three states the app needs to render distinctly
+    # (see README > "Estados da app").
+    def status_for(date_str, time_str, entry)
+      return "eaten" if entry && entry["ate"]
+
+      meal_at = Time.parse("#{date_str} #{time_str}")
+      Time.now < meal_at ? "pending" : "missed"
+    end
+
+    def build_event(event)
+      id = event["event_id"]
+      {
+        event_id: id,
+        zone: event["zone"],
+        estimated_cat: event["estimated_cat"],
+        confidence: event["confidence"],
+        mode: event["mode"],
+        duration_s: event["duration_s"],
+        score: event["score"],
+        snapshot_url: id && "/media/frigate/api/events/#{id}/snapshot.jpg",
+        clip_url: id && "/media/frigate/api/events/#{id}/clip.mp4",
+      }
+    end
+
+    # Memoized until the file's mtime changes, so a request every few seconds from the app
+    # doesn't reparse the JSON each time — meal_report.py only rewrites it every 15 minutes.
+    def load_history
+      mtime = current_mtime
+      return @cache if defined?(@cache) && @mtime == mtime
+
+      @mtime = mtime
+      @cache = read_history
+    end
+
+    def current_mtime
+      File.exist?(HISTORY_PATH) ? File.mtime(HISTORY_PATH) : nil
+    end
+
+    def read_history
+      return {} unless File.exist?(HISTORY_PATH)
+
+      JSON.parse(File.read(HISTORY_PATH))
+    rescue JSON::ParserError
+      # Tolerates a read racing a write. Shouldn't happen once meal_report.py writes
+      # atomically (tmp file + rename), but better an empty result than a 500.
+      {}
+    end
+  end
+end
