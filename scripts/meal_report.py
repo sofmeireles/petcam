@@ -32,6 +32,12 @@ MEAL_TIMES = ["07:00", "16:00"]
 # Cats don't eat on the dot, but neighboring meals shouldn't bleed into each other either.
 WINDOW_MINUTES = 45
 
+# Minimum accumulated weight (duration_s * confidence, summed across every event that shares
+# the same cat+bowl combo) for a pair to count as an actual "diner" of that meal. Filters out
+# noise from a single brief/low-confidence sighting being promoted into "this cat also ate" —
+# calibrate alongside the color thresholds below if it feels too strict/loose.
+MIN_DINER_WEIGHT = 3.0
+
 # Where to reach the Frigate API. Inside the container (docker exec) this is always
 # localhost:5000 — the internal, unauthenticated port, reachable only from inside the
 # container's own network namespace (it is deliberately NOT published to the host, see
@@ -66,7 +72,11 @@ MIN_COLOR_SATURATION = 40
 # --- IR mode (black & white) ---
 # Orange/white fur reflects a lot of infrared and comes out bright; black fur absorbs it
 # and comes out dark. IR_BRIGHTNESS_THRESHOLD is the cutoff in V (0-255).
-IR_BRIGHTNESS_THRESHOLD = 110
+# Calibrated 2026-09-03 with scripts/calibrate.py against confirmed crops (visually checked
+# against the raw snapshot): the black cat sits at ~95-112 average brightness (a loose
+# detector box around it still drags in some bright floor/wood), the orange/white cat at
+# ~142-157 — 110 sat right in between and was tipping close black-cat crops the wrong way.
+IR_BRIGHTNESS_THRESHOLD = 130
 
 # --- Color mode (daytime) ---
 # Hue range (0-179 in OpenCV) considered "orange".
@@ -108,15 +118,37 @@ def get_events(start_epoch, end_epoch):
     ]
 
 
-def get_snapshot(event_id):
+def get_snapshot(event):
     """
-    "Clean" snapshot for the event: no bounding box drawn (bounding_box=0) and already
-    cropped to the object (crop=1), so the color analysis only looks at the cat itself.
+    Snapshot for the event, cropped locally to the tracked object's bounding box.
+
+    Frigate's own crop/bbox/height query params on this endpoint only take effect while the
+    event is still in progress (see the route's docstring in frigate/api/media.py) — by the
+    time this script runs (well after the meal, on a schedule), the event has already ended
+    and Frigate just returns the full, unmodified frame straight from disk, ignoring those
+    params entirely. That silently defeated the color classifier: with two cats sharing the
+    same scene, "the crop" was actually the whole kitchen floor for both of them, so their
+    stats came out nearly identical. Cropping ourselves from event["data"]["box"] (the
+    detector's normalized [x, y, w, h] for the object, 0-1) is what actually isolates the cat.
     """
-    url = f"{FRIGATE_URL}/api/events/{event_id}/snapshot.jpg?crop=1&bounding_box=0&height=300"
+    url = f"{FRIGATE_URL}/api/events/{event['id']}/snapshot.jpg?bbox=0"
     data = fetch_bytes(url)
     arr = np.frombuffer(data, dtype=np.uint8)
-    return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+
+    box = (event.get("data") or {}).get("box")
+    if not box or len(box) != 4:
+        return img  # no box data (e.g. still-tracked event) — fall back to the full frame
+
+    height, width = img.shape[:2]
+    x, y, w, h = box
+    x1, y1 = max(int(x * width), 0), max(int(y * height), 0)
+    x2, y2 = min(int((x + w) * width), width), min(int((y + h) * height), height)
+    if x2 <= x1 or y2 <= y1:
+        return img
+    return img[y1:y2, x1:x2]
 
 
 # ---------------------------------------------------------------------------
@@ -196,8 +228,18 @@ def meal_window(day, time_str):
 
 def analyze_meal(center, start, end):
     """
-    Fetches the window's events, classifies each one, and aggregates by dominant
-    cat/bowl. Returns a dict ready to be printed and saved to the history.
+    Fetches the window's events, classifies each one, and aggregates into per-(cat, bowl)
+    "diners" — every pair whose accumulated weight (duration * confidence, summed across every
+    event sharing that same cat+bowl combo) crosses MIN_DINER_WEIGHT counts as a diner. This
+    matters because both cats can eat in the same window: picking a single "winner" cat and a
+    single "winner" bowl independently (voting on each separately) can silently drop one cat's
+    meal — e.g. if the black cat eats 60s at the right bowl and the orange/white eats 40s at the
+    left bowl at the same time, an independent vote on cat and on bowl only ever reports one
+    combination, even though both actually happened.
+
+    `cat`/`bowl`/`mismatch` are kept as the top diner by weight, for whatever still expects a
+    single answer (the one-line summary below); `diners` has the full picture and is what
+    should be used to tell "both ate" apart from "one ate twice".
     """
     events = get_events(start.timestamp(), end.timestamp())
 
@@ -205,7 +247,7 @@ def analyze_meal(center, start, end):
     for event in events:
         zone = event_zone(event)
         try:
-            img = get_snapshot(event["id"])
+            img = get_snapshot(event)
             cat, confidence, mode = classify_cat(img)
         except Exception as err:
             # a missing or corrupt snapshot for one event shouldn't take down the whole report
@@ -230,36 +272,67 @@ def analyze_meal(center, start, end):
             "cat": None,
             "bowl": None,
             "mismatch": False,
+            "diners": [],
             "events": [],
         }
 
     # "weight" of each event = duration * classification confidence — long, well-classified
     # events count for more than a quick pass-through or an ambiguous image.
-    cat_weights = {}
-    bowl_weights = {}
+    def event_weight(d):
+        return (d["duration_s"] or 0.1) * max(d["confidence"], 0.1)
+
+    # Only events with BOTH a known cat and a known zone can be attributed to a diner — that's
+    # the pairing that actually matters (see docstring above for why voting on each separately
+    # isn't enough).
+    diner_weights = {}
     for d in details:
-        weight = (d["duration_s"] or 0.1) * max(d["confidence"], 0.1)
-        if d["estimated_cat"]:
-            cat_weights[d["estimated_cat"]] = cat_weights.get(d["estimated_cat"], 0) + weight
-        if d["zone"]:
-            bowl_weights[d["zone"]] = bowl_weights.get(d["zone"], 0) + weight
+        cat, bowl = d["estimated_cat"], d["zone"]
+        if cat and bowl:
+            key = (cat, bowl)
+            diner_weights[key] = diner_weights.get(key, 0) + event_weight(d)
 
-    dominant_cat = max(cat_weights, key=cat_weights.get) if cat_weights else None
-    dominant_bowl = max(bowl_weights, key=bowl_weights.get) if bowl_weights else None
+    diners = [
+        {
+            "cat": cat,
+            "bowl": bowl,
+            "weight": round(weight, 1),
+            "mismatch": EXPECTED_CAT.get(bowl) != cat,
+        }
+        for (cat, bowl), weight in diner_weights.items()
+        if weight >= MIN_DINER_WEIGHT
+    ]
+    diners.sort(key=lambda entry: entry["weight"], reverse=True)
 
-    mismatch = (
-        dominant_cat is not None
-        and dominant_bowl is not None
-        and EXPECTED_CAT.get(dominant_bowl) != dominant_cat
-    )
+    if diners:
+        top_cat, top_bowl, top_mismatch = diners[0]["cat"], diners[0]["bowl"], diners[0]["mismatch"]
+    else:
+        # Fallback for the edge case where no single event had both cat AND zone confidently
+        # identified (e.g. every zone lookup missed, or every snapshot fetch failed) — best
+        # effort guess from whichever partial signal exists, voting on cat and bowl separately
+        # same as before.
+        cat_weights, bowl_weights = {}, {}
+        for d in details:
+            weight = event_weight(d)
+            if d["estimated_cat"]:
+                cat_weights[d["estimated_cat"]] = cat_weights.get(d["estimated_cat"], 0) + weight
+            if d["zone"]:
+                bowl_weights[d["zone"]] = bowl_weights.get(d["zone"], 0) + weight
+        top_cat = max(cat_weights, key=cat_weights.get) if cat_weights else None
+        top_bowl = max(bowl_weights, key=bowl_weights.get) if bowl_weights else None
+        top_mismatch = (
+            top_cat is not None
+            and top_bowl is not None
+            and EXPECTED_CAT.get(top_bowl) != top_cat
+        )
 
     return {
         "date": center.strftime("%Y-%m-%d"),
         "time": center.strftime("%H:%M"),
         "ate": True,
-        "cat": dominant_cat,
-        "bowl": dominant_bowl,
-        "mismatch": mismatch,
+        "cat": top_cat,
+        "bowl": top_bowl,
+        "mismatch": top_mismatch,
+        "diners": diners,
         "events": details,
     }
 
@@ -280,11 +353,25 @@ def print_summary(result):
 
     n_events = len(result["events"])
     total_duration = sum(e["duration_s"] for e in result["events"])
-    cat = result["cat"] or "unidentified cat"
-    bowl = format_bowl(result["bowl"]) if result["bowl"] else "unidentified bowl"
     modes = {e["mode"] for e in result["events"]}
     modes_str = "/".join(sorted(modes))
 
+    if len(result["diners"]) > 1:
+        # Both cats ate in the same window — list every diner instead of picking one.
+        parts = [f"{d['cat']} from the {format_bowl(d['bowl'])}" for d in result["diners"]]
+        warning = (
+            "  ⚠ one of them is different from the trained pattern"
+            if any(d["mismatch"] for d in result["diners"])
+            else ""
+        )
+        print(
+            f"{time_str} — {' AND '.join(parts)} "
+            f"({n_events} events, {total_duration:.0f}s, mode {modes_str}){warning}"
+        )
+        return
+
+    cat = result["cat"] or "unidentified cat"
+    bowl = format_bowl(result["bowl"]) if result["bowl"] else "unidentified bowl"
     warning = "  ⚠ different from the trained pattern" if result["mismatch"] else ""
     print(
         f"{time_str} — {cat} ate from the {bowl} "

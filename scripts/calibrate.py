@@ -74,7 +74,7 @@ def main():
     for event in events:
         zone = event_zone(event) or "-"
         try:
-            img = get_snapshot(event["id"])
+            img = get_snapshot(event)
         except Exception as err:
             print(f"{event['id']:<10} {zone:<14} (failed to fetch snapshot: {err})")
             continue
@@ -100,8 +100,13 @@ def main():
         )
 
         if args.save:
-            path = os.path.join(args.save, f"{event['id']}_{zone}_{cat or 'unknown'}.jpg")
-            cv2.imwrite(path, img)
+            # cat can be "orange/white" — the "/" would otherwise be read as a path separator
+            # by cv2.imwrite, silently failing (returns False) because "orange/" doesn't exist
+            # as a subfolder under args.save.
+            safe_cat = (cat or "unknown").replace("/", "-")
+            path = os.path.join(args.save, f"{event['id']}_{zone}_{safe_cat}.jpg")
+            if not cv2.imwrite(path, img):
+                print(f"  (failed to save crop to {path})")
 
     if args.save:
         print(f"\nCrops saved to: {args.save}")
