@@ -67,14 +67,21 @@ class MealRepository
     end
 
     # "eaten" when the script recorded activity at the bowl; "pending" when the meal time
-    # hasn't arrived yet and there's simply nothing to report; "missed" when the time has
-    # passed with no recorded activity — the three states the app needs to render distinctly
-    # (see README > "Estados da app").
+    # hasn't arrived yet and there's simply nothing to report; "missed" when meal_report.py
+    # actually checked Frigate's events for this window and found nothing (a real negative);
+    # "unknown" when the meal time has passed but we don't even have an entry for it — the
+    # script hasn't gotten to it yet (cron lag, up to ~15min) or never ran for that slot at all
+    # (crashed, wasn't installed yet, day predates the history). Distinguishing "missed" from
+    # "unknown" matters so the app never claims "ninguém apareceu" when it actually just has no
+    # data — see README > "Estados da app".
     def status_for(date_str, time_str, entry)
       return "eaten" if entry && entry["ate"]
 
       meal_at = Time.parse("#{date_str} #{time_str}")
-      Time.now < meal_at ? "pending" : "missed"
+      return "pending" if Time.now < meal_at
+      return "missed" if entry
+
+      "unknown"
     end
 
     # Guarantees status == "eaten" implies diners.size >= 1 (never an empty array for a meal

@@ -11,11 +11,12 @@ function catSubtitle(cat) {
 }
 
 export default function MealCard({ meal, compact = false }) {
-  useMinuteTick(); // keeps the overdue duration live for missed meals
+  useMinuteTick(); // keeps the overdue duration / checking-grace live
   const state = mealState(meal);
   const badge = badgeText(meal);
   const cats = catRows(meal);
   const showCats = !compact && (state === "both" || state === "one");
+  const dashed = state === "pending" || state === "unknown";
 
   const className = [
     "meal-card",
@@ -29,11 +30,11 @@ export default function MealCard({ meal, compact = false }) {
         <div className="meal-card__compact-row">
           <span className="meal-card__compact-time">{meal.time}</span>
           <div className="meal-card__compact-cats">
-            {state === "pending" && <span className="meal-card__compact-dash">—</span>}
+            {dashed && <span className="meal-card__compact-dash">—</span>}
             {cats.map((cat) =>
               cat.ate ? (
                 <CatAvatar key={cat.id} cat={cat} size={18} />
-              ) : state !== "pending" ? (
+              ) : !dashed ? (
                 <span key={cat.id} className="meal-card__miss" style={{ borderColor: cat.dotColor, color: cat.dotColor }}>
                   !
                 </span>
@@ -45,10 +46,15 @@ export default function MealCard({ meal, compact = false }) {
         <div className="meal-card__full">
           <div className="meal-card__header">
             <span className="meal-card__time">{meal.time}</span>
-            {badge && <span className="meal-card__badge">{badge}</span>}
+            {badge && (
+              <span className={state === "unknown" ? "meal-card__badge meal-card__badge--unknown" : "meal-card__badge"}>
+                {badge}
+              </span>
+            )}
           </div>
           {state === "missed" && <div className="meal-card__missed-title">NINGUÉM APARECEU!</div>}
           {state === "pending" && <div className="meal-card__pending-text">A hora ainda não chegou.</div>}
+          {state === "unknown" && <div className="meal-card__pending-text">Ainda sem dados desta refeição.</div>}
           {showCats && (
             <div className="meal-card__cats">
               {cats.map((cat) =>

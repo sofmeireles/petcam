@@ -14,6 +14,11 @@
   --pending-card-bg: oklch(91% 0.015 90);
   --pill-pending: oklch(85% 0.015 90);
   --pill-missed: var(--missed-gradient);
+  /* "unknown" (no data yet — cron hasn't caught up, or never ran for this slot) is
+     deliberately hatched rather than a solid color: it should read as "we don't know", not
+     as a third severity level next to pending/missed. */
+  --pill-unknown: repeating-linear-gradient(135deg, oklch(88% 0.01 90) 0 6px, oklch(93% 0.012 90) 6px 12px);
+  --unknown-card-bg: oklch(93% 0.008 90);
   --border: rgba(0, 0, 0, 0.12);
   --radius-card: 14px;
   --radius-sm: 10px;
@@ -159,6 +164,12 @@ button {
   box-shadow: var(--missed-card-shadow);
 }
 
+.meal-card--unknown {
+  background: var(--unknown-card-bg);
+  box-shadow: none;
+  border: 1.5px dashed var(--border);
+}
+
 .meal-card__full {
   display: flex;
   flex-direction: column;
@@ -192,6 +203,13 @@ button {
   background: linear-gradient(135deg, oklch(64% 0.2 15), oklch(52% 0.2 15));
   box-shadow: 0 2px 6px oklch(58% 0.2 15 / 0.4);
   white-space: nowrap;
+}
+
+/* Neutral instead of the alarm-red default — "sem dados" isn't a confirmed miss. */
+.meal-card__badge--unknown {
+  color: var(--muted);
+  background: oklch(88% 0.008 90);
+  box-shadow: none;
 }
 
 .meal-card__missed-title {
@@ -282,6 +300,15 @@ button {
 .meal-card--compact.meal-card--missed {
   background: oklch(97% 0.03 15);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.meal-card--compact.meal-card--unknown {
+  background: oklch(96% 0.005 90);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.meal-card--compact.meal-card--unknown .meal-card__compact-time {
+  color: var(--muted);
 }
 
 .meal-card__compact-row {

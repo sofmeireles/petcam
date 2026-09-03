@@ -9,6 +9,7 @@ const [ZUKO, MOCHI] = CATS;
 function pillBackground(meal) {
   const state = mealState(meal);
   if (state === "pending") return "var(--pill-pending)";
+  if (state === "unknown") return "var(--pill-unknown)";
   if (state === "missed") return "var(--pill-missed)";
   if (state === "both") return `linear-gradient(90deg, ${ZUKO.dotColor} 0 50%, ${MOCHI.dotColor} 50% 100%)`;
   const diner = (meal.diners || [])[0];
@@ -63,6 +64,10 @@ export default function WeekOverview({ meals }) {
         <span className="legend__item">
           <span className="legend__swatch" style={{ background: "var(--pill-missed)" }} />
           falhou
+        </span>
+        <span className="legend__item">
+          <span className="legend__swatch" style={{ background: "var(--pill-unknown)" }} />
+          sem dados
         </span>
       </div>
     </div>

@@ -125,6 +125,26 @@ def get_events(start_epoch, end_epoch):
     ]
 
 
+def has_camera_coverage(start_epoch, end_epoch):
+    """
+    Whether Frigate has ANY recording segments for CAMERA overlapping the window.
+
+    An empty events list means two very different things: "checked, nobody showed up" and
+    "the camera wasn't even running yet" (e.g. a meal window before Frigate was started/
+    deployed, or a stretch it was down). This script has no business reporting "ate: false"
+    for the second case — see analyze_meal, which skips writing history for a no-events
+    result when this comes back False, leaving the slot absent so the API/app report it as
+    "unknown" instead of a confident miss.
+    """
+    url = f"{FRIGATE_URL}/api/{CAMERA}/recordings?after={int(start_epoch)}&before={int(end_epoch)}"
+    try:
+        segments = fetch_json(url)
+    except Exception:
+        # Can't even ask Frigate — don't claim to know either way.
+        return False
+    return bool(segments)
+
+
 def get_snapshot(event):
     """
     Snapshot for the event, cropped locally to the tracked object's bounding box.
@@ -281,6 +301,10 @@ def analyze_meal(center, start, end):
             "mismatch": False,
             "diners": [],
             "events": [],
+            # Internal only — stripped in main() before writing to history (see there). No
+            # cat events AND no recording coverage at all means we never actually watched
+            # this meal, so it shouldn't be recorded as a checked "nobody ate".
+            "_no_coverage": not has_camera_coverage(start.timestamp(), end.timestamp()),
         }
 
     # "weight" of each event = duration * classification confidence — long, well-classified
@@ -355,7 +379,10 @@ def format_bowl(zone):
 def print_summary(result):
     time_str = result["time"]
     if not result["ate"]:
-        print(f"{time_str} — NOBODY ate")
+        if result.get("_no_coverage"):
+            print(f"{time_str} — no camera coverage for this window, skipping (not writing history)")
+        else:
+            print(f"{time_str} — NOBODY ate")
         return
 
     n_events = len(result["events"])
@@ -429,17 +456,25 @@ def main():
     )
 
     results = []
+    no_coverage = {}  # time_str -> bool, kept out of `results` so --json never leaks it
     for time_str in MEAL_TIMES:
         center, start, end = meal_window(day, time_str)
         result = analyze_meal(center, start, end)
-        results.append(result)
         print_summary(result)
+        no_coverage[time_str] = result.pop("_no_coverage", False)
+        results.append(result)
 
     if not args.no_history:
         history = load_history(HISTORY_JSON)
         day_key = day.strftime("%Y-%m-%d")
         for result in results:
             key = f"{day_key} {result['time']}"
+            if no_coverage[result["time"]]:
+                # No camera coverage at all for this window — leave the slot absent rather
+                # than persist a confident "nobody ate" (self-heals any earlier wrong entry
+                # too, e.g. from before this check existed).
+                history.pop(key, None)
+                continue
             history[key] = result
         save_history(HISTORY_JSON, history)
 

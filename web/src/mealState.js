@@ -6,6 +6,7 @@ import { CATS, catByApiValue } from "./cats";
 
 export function mealState(meal) {
   if (meal.status === "pending") return "pending";
+  if (meal.status === "unknown") return "unknown";
   if (meal.status === "missed") return "missed";
   const distinctCats = new Set((meal.diners || []).map((d) => d.cat).filter(Boolean));
   return distinctCats.size >= 2 ? "both" : "one";
@@ -44,6 +45,10 @@ export function fmtOverdue(ms) {
   return `+${h}H${String(min).padStart(2, "0")}`;
 }
 
+// How long after meal_at we still call it "checking" instead of "no data" — gives
+// meal_report.py's cron (every 15min) room to catch up before the app calls it unknown.
+const CHECKING_GRACE_MS = 20 * 60_000;
+
 // `now` is threaded through explicitly (rather than read here) so callers can drive it off
 // useMinuteTick and get a live-updating overdue duration without this function needing state.
 export function badgeText(meal, now = new Date()) {
@@ -54,8 +59,11 @@ export function badgeText(meal, now = new Date()) {
     return diner ? `SÓ O ${diner.name.toUpperCase()} COMEU` : "";
   }
   if (state === "missed") {
-    if (!isToday(meal)) return "SEM REGISTO";
+    if (!isToday(meal)) return "FALHOU";
     return fmtOverdue(now - mealDateTime(meal));
+  }
+  if (state === "unknown") {
+    return now - mealDateTime(meal) < CHECKING_GRACE_MS ? "A VERIFICAR…" : "SEM REGISTO";
   }
   return "";
 }
