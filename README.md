@@ -33,6 +33,9 @@ Camera (Tapo C100 / phone) --RTSP--> Frigate (Docker) --> storage/ (clips + snap
 - Mac: [OrbStack](https://orbstack.dev/) (or Docker Desktop) with Docker Compose.
 - Android phone with the **IP Webcam** app (free, Play Store) for testing.
 - Ubuntu (production): Docker + Docker Compose.
+- Only needed for local (non-Docker) iteration on `api`/`web` — the compose build doesn't need any
+  of this on the host: Ruby 3.4.x (`rbenv install $(cat api/.ruby-version)`) and Node 22.x
+  (`nvm install 22`).
 
 ## Getting started on the Mac (development)
 
@@ -157,12 +160,108 @@ for this, or just use `docker exec` instead (recommended).
 
 ### Scheduling it automatically
 
-To generate the report automatically after each meal, schedule it via `cron` on the host (Ubuntu),
-e.g. at 08:50 and 20:50:
+To keep `data/meals.json` fresh for the PWA (see next section), schedule it via `cron` on the host
+(Ubuntu) every 15 minutes rather than just after each meal — the report is cheap to re-run (it only
+re-reads Frigate's events for the day) and this way the app's "data desatualizada" warning rarely
+triggers:
 
 ```
-50 8,20 * * * docker exec frigate python3 /scripts/meal_report.py >> /path/to/petcam/data/meals.log 2>&1
+*/15 * * * * docker exec frigate python3 /scripts/meal_report.py >> /path/to/petcam/data/meals.log 2>&1
 ```
+
+`crontab -e` on the Ubuntu host, paste the line above (adjusting the path), save.
+
+## PWA no telemóvel (fase 2)
+
+Uma PWA (React) que responde de relance a "os gatos comeram hoje? quem comeu de qual prato?", com o
+clip de cada refeição a um toque. Esta v1 é só refeições + clips — para live view continua a abrir-se
+a UI do Frigate (porta 8971) diretamente.
+
+```
+telemóvel/Mac (com Tailscale instalado)
+        │  https://petcam.<tailnet>.ts.net
+        ▼
+tailscale serve  →  127.0.0.1:8080
+        ▼
+  web (nginx)
+   ├── /                     → build estático do React (Vite)
+   ├── /api/*                → api (Rails, puma:3000, atrás do Thruster na 80)
+   └── /media/frigate/*      → frigate:5000  (proxy só para snapshot.jpg e clip.mp4 de eventos,
+                                               com suporte a Range requests para o vídeo ser
+                                               navegável — ver web/nginx.conf)
+        ▼
+  api (Rails 8, --api --skip-active-record — sem base de dados)
+        │  lê ./data/meals.json (read-only), montado em /data
+        ▲
+  scripts/meal_report.py (cron acima) ── escreve meals.json (escrita atómica)
+```
+
+- **`api/`** — Rails 8 API-only, sem ActiveRecord/BD: `app/models/meal_repository.rb` lê e faz
+  cache de `/data/meals.json` (invalidada pelo mtime do ficheiro). Rotas em `/api/status`,
+  `/api/meals` e `/api/meals/:date` (ver `api/config/routes.rb`).
+- **`web/`** — Vite + React + `vite-plugin-pwa` (manifest + service worker, instalável no
+  telemóvel). Ecrãs: "Hoje", "Histórico" e o dia/refeição em detalhe (com o clip inline).
+- Sem base de dados na v1 — se mais tarde forem precisas estatísticas a sério, considerar migrar
+  para SQLite.
+
+### Correr a app localmente
+
+```bash
+cd ~/petcam
+docker compose up -d --build
+docker compose ps            # frigate, api, web — os três "running"
+curl http://127.0.0.1:8080/api/status
+curl "http://127.0.0.1:8080/api/meals?from=$(date +%F)"
+```
+
+`api` precisa de `RAILS_MASTER_KEY` no `.env` (o valor gerado em `api/config/master.key` na
+primeira vez que a app Rails foi criada — nunca commitado, ver `.env.example`).
+
+### Tailscale (acesso HTTPS ao telemóvel)
+
+Um PWA só é instalável (ícone no ecrã, service worker) em contexto seguro — HTTPS ou localhost; um
+IP de LAN em `http://` não serve. O Tailscale dá HTTPS válido de borla, sem domínio próprio nem
+portas abertas no router.
+
+1. Instalar: `curl -fsSL https://tailscale.com/install.sh | sh` (se falhar a meio por causa de
+   outros repositórios apt mal configurados na máquina, correr `sudo apt-get install -y tailscale`
+   diretamente a seguir — a lista de pacotes do Tailscale já fica registada mesmo que o `apt
+   update` global falhe noutros repos).
+2. Autenticar com um hostname inócuo (nomes de máquina Tailscale vão parar ao registo público de
+   Certificate Transparency — nada com morada/nome pessoal):
+   ```bash
+   sudo tailscale up --hostname=petcam
+   ```
+   Abre o URL de login impresso no terminal e autentica.
+3. Ativar certificados HTTPS na consola: https://login.tailscale.com/admin/dns → **HTTPS
+   Certificates** → Enable.
+4. Expor o nginx (porta 8080 do compose) via Tailscale:
+   ```bash
+   sudo tailscale serve --bg --https=443 localhost:8080
+   ```
+5. Confirmar: `tailscale serve status` deve mostrar `https://petcam.<tailnet>.ts.net → localhost:8080`.
+6. Instalar a app **Tailscale** no telemóvel e ligar com a mesma conta.
+
+O `<tailnet>` (algo como `tail1234`) aparece no URL que `tailscale serve status` devolve, ou em
+`tailscale status --json` (campo `DNSName` do próprio dispositivo).
+
+### Instalar o PWA no telemóvel
+
+Com o Tailscale ligado no telemóvel:
+
+1. Abrir `https://petcam.<tailnet>.ts.net` no browser — deve mostrar cadeado válido, sem avisos de
+   certificado.
+2. **Android (Chrome)**: menu ⋮ → "Adicionar ao ecrã principal" (ou banner automático).
+   **iPhone (Safari)**: botão de partilha → "Adicionar ao Ecrã Principal".
+3. Deve abrir sem barra de endereço, como uma app nativa.
+
+### Limites conhecidos (v1)
+
+- **Retenção assimétrica**: o veredicto de cada refeição fica em `meals.json` para sempre, mas os
+  clips/snapshots do Frigate desaparecem ao fim de 7 dias (ver "Retention and disk space"). Uma
+  refeição com mais de 7 dias mostra o veredicto em texto mas sem media — a app assinala isso
+  (`media_expired`) em vez de tentar carregar um vídeo partido.
+- Sem base de dados — tudo vem do JSON + da API do Frigate.
 
 ## Deploying to Ubuntu (production)
 
@@ -261,8 +360,10 @@ account (separate from your TP-Link/Tapo cloud account):
 
 ## Next steps (out of scope for this scaffold)
 
-- A proper Android app that reads `data/meals.json` (and optionally Frigate's `go2rtc`/WebRTC for
-  live view) — the JSON is already shaped for that, no script changes needed. The app should log
-  in against port 8971 like any other client (see "Security notes").
+- Live view inside the PWA (currently open the Frigate UI directly, port 8971) — Frigate's
+  `go2rtc`/WebRTC could be proxied the same way `/media/frigate/*` is today.
+- If real stats are ever needed (trends, streaks, per-cat totals over months), migrate the API
+  from reading `data/meals.json` to a small SQLite-backed model instead of parsing the whole file
+  per request.
 - Eventually training a custom model (instead of the generic COCO one) if `cat` detection turns
   out weak in IR in practice.

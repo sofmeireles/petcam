@@ -1,0 +1,265 @@
+:root {
+  --bg: #f8f7f5;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --border: #e5e7eb;
+  --accent: #d97706;
+  --eaten: #16a34a;
+  --pending: #6b7280;
+  --missed: #dc2626;
+  --mismatch: #d97706;
+  --banner-bg: #fef3c7;
+  --banner-text: #92400e;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1420;
+    --surface: #1a2130;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --border: #2d3646;
+    --banner-bg: #3a2e12;
+    --banner-text: #fbbf24;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a {
+  color: inherit;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.app__content {
+  flex: 1;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px 16px calc(88px + env(safe-area-inset-bottom));
+}
+
+h1 {
+  font-size: 22px;
+  margin: 4px 0 16px;
+}
+
+.loading,
+.error {
+  text-align: center;
+  color: var(--muted);
+  padding: 32px 0;
+}
+
+.error {
+  color: var(--missed);
+}
+
+/* --- status banner --- */
+
+.banner {
+  text-align: center;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.banner--warn {
+  background: var(--banner-bg);
+  color: var(--banner-text);
+}
+
+/* --- meal card (Hoje / dia) --- */
+
+.day-meals {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meal-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.meal-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.meal-card__time {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.meal-card__status {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.meal-card--eaten .meal-card__status {
+  color: var(--eaten);
+}
+
+.meal-card--missed .meal-card__status {
+  color: var(--missed);
+}
+
+.meal-card__body {
+  margin: 0;
+}
+
+.meal-card__mismatch {
+  color: var(--mismatch);
+  font-weight: 600;
+}
+
+.meal-card__events {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.event {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.event__snapshot {
+  width: 100%;
+  max-width: 260px;
+  border-radius: 8px;
+  display: block;
+  margin-bottom: 6px;
+}
+
+.event__video {
+  width: 100%;
+  border-radius: 8px;
+  display: block;
+  margin-bottom: 6px;
+  background: #000;
+}
+
+.event__expired {
+  font-size: 13px;
+  color: var(--muted);
+  font-style: italic;
+  padding: 6px 0;
+}
+
+.event__meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* --- history --- */
+
+.history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  text-decoration: none;
+}
+
+.history-row__date {
+  font-weight: 600;
+}
+
+.history-row__meals {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.history-meal--eaten {
+  color: var(--eaten);
+}
+
+.history-meal--missed {
+  color: var(--missed);
+}
+
+.history-meal--mismatch {
+  color: var(--mismatch);
+  font-weight: 600;
+}
+
+.load-more {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.back-link {
+  display: inline-block;
+  margin-bottom: 8px;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 14px;
+}
+
+/* --- bottom tab bar --- */
+
+.tab-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.tab-bar a {
+  flex: 1;
+  text-align: center;
+  padding: 14px 0;
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.tab-bar a.active {
+  color: var(--accent);
+  font-weight: 600;
+}

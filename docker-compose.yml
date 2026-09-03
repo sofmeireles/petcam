@@ -51,3 +51,34 @@ services:
     # /dev/dri doesn't exist on the Mac under OrbStack, so it stays commented out by default.
     # devices:
     #   - /dev/dri/renderD128:/dev/dri/renderD128
+
+  # Rails API — reads ./data/meals.json (read-only) and proxies a Frigate reachability
+  # check. No database (see api/README, generated with --skip-active-record): the JSON
+  # file written by scripts/meal_report.py is the only state. Never published directly —
+  # only `web` (nginx) talks to it, over the compose network by service name.
+  api:
+    container_name: api
+    build: ./api
+    restart: unless-stopped
+    volumes:
+      - ./data:/data:ro
+    environment:
+      RAILS_MASTER_KEY: "${RAILS_MASTER_KEY}"
+      FRIGATE_URL: http://frigate:5000
+      MEAL_HISTORY_JSON: /data/meals.json
+    depends_on:
+      - frigate
+
+  # Static PWA build (Vite/React) served by nginx, which also proxies /api/* to `api` and
+  # /media/frigate/* to Frigate's internal port for event snapshots/clips (see
+  # web/nginx.conf). Bound to 127.0.0.1 only — `tailscale serve` is what exposes this
+  # externally over HTTPS, not this compose file (see README > Tailscale).
+  web:
+    container_name: web
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - api
+      - frigate
