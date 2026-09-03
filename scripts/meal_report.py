@@ -224,6 +224,7 @@ def analyze_meal(center, start, end):
 
     if not details:
         return {
+            "date": center.strftime("%Y-%m-%d"),
             "time": center.strftime("%H:%M"),
             "ate": False,
             "cat": None,
@@ -253,6 +254,7 @@ def analyze_meal(center, start, end):
     )
 
     return {
+        "date": center.strftime("%Y-%m-%d"),
         "time": center.strftime("%H:%M"),
         "ate": True,
         "cat": dominant_cat,
@@ -302,9 +304,19 @@ def load_history(path):
 
 
 def save_history(path, history):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    """
+    Writes to a temp file in the same directory and atomically renames it into place
+    (os.replace). Without this, a reader (the Rails app, polled every few minutes) could
+    catch the file mid-write and see truncated/invalid JSON — os.replace on the same
+    filesystem is atomic on POSIX, so readers only ever see the old or the new content,
+    never a partial one.
+    """
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2, sort_keys=True)
+    os.replace(tmp_path, path)
 
 
 # ---------------------------------------------------------------------------
