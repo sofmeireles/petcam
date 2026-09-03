@@ -1,0 +1,131 @@
+# Frigate configuration for the cat feeder.
+# Schema for the 0.17 series (see https://docs.frigate.video/configuration/reference/).
+#
+# Camera looks straight down at the Petlibro 2-bowl feeder.
+# Left bowl (as seen by the camera) = orange/white cat (trained).
+# Right bowl (as seen by the camera) = black cat (trained).
+# Both are "semi-trained" — the interesting part is catching the exceptions.
+
+mqtt:
+  enabled: false # no MQTT broker at home; the HTTP API is enough for the meal-report script
+
+# Frigate enables TLS on port 8971 by default (self-signed cert), which breaks plain
+# http:// access with a "400 Bad Request" and complicates a future app talking to the
+# API. We're on a trusted home LAN with no reverse proxy in front, so plain HTTP is an
+# acceptable tradeoff here — disable TLS to keep things simple.
+tls:
+  enabled: false
+
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3 # leave headroom for the rest of the system
+
+# Frigate's default detection model (COCO/ssdlite) already includes the "cat" class.
+# No training needed for now — if detection struggles at night (low-contrast IR), see
+# README > "Troubleshooting" to tune the threshold below.
+
+cameras:
+  feeder:
+    ffmpeg:
+      inputs:
+        # --- ACTIVE: Android phone running the "IP Webcam" app (dev placeholder) ---
+        # In the app: "Start server", then use the IP it shows (Network settings > IP:port).
+        # Replace 192.168.1.50 with the phone's actual IP (see README > "Testing with the phone").
+        # - path: rtsp://192.168.1.50:8080/h264_ulaw.sdp
+        #   input_args: preset-rtsp-generic
+        #   roles:
+        #     - detect
+        #     - record
+
+        # Fallback if the "IP Webcam" app's RTSP isn't stable (MJPEG over HTTP instead):
+        # - path: http://192.168.1.50:8080/video
+        #   input_args: preset-http-mjpeg
+        #   roles:
+        #     - detect
+        #     - record
+
+        # --- Tapo C100 (production — enable once the camera replaces the phone) ---
+        # See README > "Enabling RTSP on the Tapo C100" to create the camera account and get its IP.
+        # stream2 = 640x360, lightweight, used only for detection.
+        # stream1 = 1080p, used only for recording clips at good quality.
+        - path: rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream2
+          roles:
+            - detect
+        - path: rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream1
+          roles:
+            - record
+
+    detect:
+      enabled: true
+      width: 640
+      height: 480
+      fps: 5 # cats eating don't move fast; 5fps saves CPU without missing events
+
+    objects:
+      track:
+        - cat
+      filters:
+        cat:
+          threshold: 0.6 # minimum confidence to confirm "cat" (lower this if detection fails at night)
+          min_area: 2000 # in pixels of the detection frame (640x480) — ignores tiny background blips
+          min_score: 0.4 # minimum confidence to even start tracking the object
+
+    # Zones over the feeder, seen from above. Coordinates are placeholders — calibrate with
+    # the zone editor in the UI (Settings > Zones) and paste the generated values here.
+    # See README > "Calibrating the zones".
+    zones:
+      left_bowl:
+        coordinates: 0.355,0.757,0.722,0.704,0.766,1,0.319,1
+        inertia: 1 # 1 frame inside the zone is enough to count (the meal matters, not extra certainty)
+        loitering_time: 3 # minimum seconds standing in the zone, to ignore quick pass-throughs
+
+      right_bowl:
+        coordinates: 0.29,0.303,0.767,0.343,0.725,0.712,0.367,0.743
+        inertia: 1
+        loitering_time: 3
+
+    review:
+      alerts:
+        labels:
+          - cat
+        required_zones:
+          - left_bowl
+          - right_bowl
+        # Without "required_zones" here, cat events fall under "detections" instead of "alerts",
+        # and use the "detections" retention instead (see "record" below) — keep the two in sync.
+
+    record:
+      enabled: true
+      # No "continuous"/"motion" blocks on purpose: continuous 24/7 recording is disabled by
+      # default when they're left unset — only the "alerts"/"detections" event clips below get
+      # saved, which is what we want (saves disk).
+      alerts:
+        retain:
+          days: 7
+        pre_capture: 5 # seconds before the event starts
+        post_capture: 10 # seconds after the event ends (catches the cat walking off/grooming)
+      detections:
+        retain:
+          days: 7
+        pre_capture: 5
+        post_capture: 10
+
+    snapshots:
+      enabled: true
+      bounding_box: false # IMPORTANT: a box drawn over the cat would throw off the HSV color
+        # analysis done by scripts/meal_report.py — keep this false on this camera
+      retain:
+        default: 7
+
+    # motion: left at Frigate defaults for now. If false positives are frequent (shadows,
+    # reflections, the other cat passing in the background), see README to tune
+    # "threshold"/"contour_area" or draw a motion mask outside the feeder.
+
+# go2rtc: gives low-latency live view (WebRTC) in the UI and will be useful for the future app.
+# Commented out for now to keep startup simple; uncomment when you want live view.
+# go2rtc:
+#   streams:
+#     feeder:
+#       - rtsp://192.168.1.50:8080/h264_ulaw.sdp
+version: 0.17-0

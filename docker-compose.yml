@@ -1,0 +1,53 @@
+# Frigate NVR — cat feeder surveillance.
+#
+# Usage:
+#   Mac (dev):     docker compose up -d          (with OrbStack running)
+#   Ubuntu (prod): same folder copied over, same command (see README > Deploy).
+#
+# UI/API: http://localhost:8971  (built-in login required — safe to expose on the home LAN)
+
+services:
+  frigate:
+    container_name: frigate
+    image: ghcr.io/blakeblackshear/frigate:stable
+    restart: unless-stopped
+    stop_grace_period: 30s # gives Frigate time to close any in-progress clips
+
+    # shm_size: each camera in "detect" mode needs shared memory for frame buffers.
+    # Rough formula: width * height * 1.5 * 9 (buffers) per camera, in bytes.
+    # 256mb is comfortable for 1 camera at the reduced detection resolution (see config.yml).
+    # Bump this if you add more cameras later.
+    shm_size: "256mb"
+
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./config:/config
+      - ./storage:/media/frigate
+      - ./scripts:/scripts:ro
+      - ./data:/data
+      - type: tmpfs # in-memory filesystem for recording segments before they're processed
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000 # 1GB
+
+    ports:
+      # The internal unauthenticated API/UI (port 5000) is intentionally NOT published.
+      # scripts/meal_report.py and calibrate.py reach it via `docker exec`, over the
+      # container's own network namespace — they work fine without this port ever being
+      # published to the host. Uncomment below only for local debugging from the Mac/Ubuntu
+      # host itself; bound to 127.0.0.1 so it's never reachable from the rest of the LAN:
+      # - "127.0.0.1:5000:5000"
+      - "8971:8971" # authenticated UI + API (login required) — use this for LAN/app access
+      - "8554:8554" # RTSP re-streamed by Frigate (go2rtc)
+      - "8555:8555/tcp" # WebRTC (low-latency live view)
+      - "8555:8555/udp"
+
+    environment:
+      FRIGATE_RTSP_PASSWORD: "${FRIGATE_RTSP_PASSWORD}"
+
+    # --- Hardware acceleration (Ubuntu only, Intel iGPU) ---
+    # Uncomment when deploying to Ubuntu so ffmpeg decodes via VAAPI instead of pure CPU
+    # (this only helps video decoding, not detection itself).
+    # /dev/dri doesn't exist on the Mac under OrbStack, so it stays commented out by default.
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
