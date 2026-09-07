@@ -20,6 +20,9 @@ export default defineConfig({
       // should be captured by the service worker's precache/runtime cache.
       workbox: {
         navigateFallbackDenylist: [/^\/api\//, /^\/media\//],
+        // Layers push/notificationclick handling (see src/push.js) onto the generated
+        // service worker without switching strategies (generateSW, unchanged).
+        importScripts: ["push-sw.js"],
         // Default globPatterns skip woff/woff2 — without this the self-hosted Archivo
         // Black/Space Mono files (see src/main.jsx) are fetched on first paint but never
         // precached, so a fully-offline install would fall back to a system font.

@@ -32,6 +32,7 @@ async function sendJSON(method, path, body) {
 }
 
 const putJSON = (path, body) => sendJSON("PUT", path, body);
+const postJSON = (path, body) => sendJSON("POST", path, body);
 const deleteJSON = (path, body) => sendJSON("DELETE", path, body);
 
 export function getStatus() {
@@ -71,6 +72,21 @@ export function saveOverride(date, time, { ate, diners, note }) {
 
 export function deleteOverride(date, time) {
   return deleteJSON(`/meals/${date}/${encodeURIComponent(time)}/override`);
+}
+
+// --- Web Push (missed-meal notifications) — see web/src/push.js for the subscribe flow that
+// calls these. ---
+
+export function getVapidPublicKey() {
+  return getJSON("/push/vapid_public_key");
+}
+
+export function subscribeToPush(subscription) {
+  return postJSON("/push/subscribe", subscription);
+}
+
+export function unsubscribeFromPush(endpoint) {
+  return deleteJSON("/push/subscribe", { endpoint });
 }
 
 // Local calendar date as YYYY-MM-DD (not UTC — meal times are local, see meal_report.py).

@@ -44,6 +44,9 @@ services:
 
     environment:
       FRIGATE_RTSP_PASSWORD: "${FRIGATE_RTSP_PASSWORD}"
+      # So meal_report.py can POST a missed-meal notification straight to Rails, over the
+      # compose network by service name — see api/app/controllers/api/internal/notifications_controller.rb.
+      API_URL: http://api:80
 
     # --- Hardware acceleration (Ubuntu only, Intel iGPU) ---
     # Uncomment when deploying to Ubuntu so ffmpeg decodes via VAAPI instead of pure CPU
@@ -55,10 +58,12 @@ services:
   # Rails API — reads ./data/meals.json (written by scripts/meal_report.py) and proxies a
   # Frigate reachability check. No database (see api/README, generated with
   # --skip-active-record): JSON files are the only state. `./data` and `./config` are
-  # read-write so Rails can own its own small JSON stores (schedule, manual overrides) — see
-  # api/app/models/concerns/atomic_json_store.rb for why this doesn't need a locking fight
-  # with meal_report.py's cron: each file has exactly one writer. Never published directly —
-  # only `web` (nginx) talks to it, over the compose network by service name.
+  # read-write so Rails can own its own small JSON stores (schedule, manual overrides, push
+  # subscriptions) — see api/app/models/concerns/atomic_json_store.rb for why this doesn't
+  # need a locking fight with meal_report.py's cron: each file has exactly one writer.
+  # Never published directly — only `web` (nginx) talks to it, over the compose network by
+  # service name (except the /api/internal/* routes, which meal_report.py itself calls
+  # directly by service name too — see docker-compose.yml's frigate.environment.API_URL).
   api:
     container_name: api
     build: ./api
@@ -72,6 +77,14 @@ services:
       MEAL_HISTORY_JSON: /data/meals.json
       SCHEDULE_JSON: /config/schedule.json
       OVERRIDES_JSON: /data/overrides.json
+      PUSH_SUBSCRIPTIONS_JSON: /data/push_subscriptions.json
+      # Web Push (missed-meal notifications) — generate once with:
+      #   docker compose run --rm api bin/rails runner \
+      #     'k = Webpush.generate_key; puts "VAPID_PUBLIC_KEY=#{k.public_key}"; puts "VAPID_PRIVATE_KEY=#{k.private_key}"'
+      # then set the real values in .env (never commit them — see .env.example).
+      VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY}"
+      VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY}"
+      VAPID_SUBJECT: "${VAPID_SUBJECT}"
     depends_on:
       - frigate
 

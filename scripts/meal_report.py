@@ -81,6 +81,10 @@ SCHEDULE_JSON = os.environ.get("SCHEDULE_JSON", "/config/schedule.json")
 # reason this file exists — see main()).
 OVERRIDES_JSON = os.environ.get("OVERRIDES_JSON", "/data/overrides.json")
 
+# Where Rails is reachable from inside this container, to POST a missed-meal notification —
+# see notify_missed_meal() below and api/app/controllers/api/internal/notifications_controller.rb.
+API_URL = os.environ.get("API_URL", "http://api:80")
+
 # --- Color classification thresholds (HSV, 0-255 for S and V, 0-179 for H in OpenCV) ---
 # These are starting points — calibrate with scripts/calibrate.py using real snapshots of
 # your own cats (see README > "Calibrating color detection").
@@ -454,7 +458,7 @@ def save_history(path, history):
 
 
 # ---------------------------------------------------------------------------
-# Feeding schedule, manual overrides
+# Schedule, manual overrides, missed-meal notifications
 # ---------------------------------------------------------------------------
 
 DEFAULT_SCHEDULE = [{"id": "morning", "time": "07:00"}, {"id": "evening", "time": "16:00"}]
@@ -520,6 +524,26 @@ def apply_override(result, override):
     return result
 
 
+def notify_missed_meal(date_str, time_str):
+    """
+    Tells Rails a meal was missed so it can push a notification to subscribed phones (see
+    api/app/controllers/api/internal/notifications_controller.rb) — Rails does the actual
+    VAPID signing/send, not this script (see that controller's docstring for why). Wrapped so
+    a delivery failure here never crashes the report; returns whether it succeeded, so the
+    caller only marks the slot "notified" on success — a network hiccup just means it's
+    retried on the next 15-min cron tick instead of the notification silently getting lost.
+    """
+    url = f"{API_URL}/api/internal/missed_meal"
+    body = json.dumps({"date": date_str, "time": time_str}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return 200 <= resp.getcode() < 300
+    except Exception as err:
+        print(f"  (couldn't send missed-meal notification for {time_str}: {err})")
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -541,8 +565,10 @@ def main():
 
     results = []
     no_coverage = {}  # time_str -> bool, kept out of `results` so --json never leaks it
+    window_end = {}  # time_str -> datetime, needed later to know if a window has fully closed
     for time_str in meal_times:
         center, start, end = meal_window(day, time_str)
+        window_end[time_str] = end
         result = analyze_meal(center, start, end)
         override = overrides.get(f"{day_key} {time_str}")
         if override is not None:
@@ -561,6 +587,23 @@ def main():
                 # too, e.g. from before this check existed).
                 history.pop(key, None)
                 continue
+
+            # Carry forward whether we already pushed a missed-meal notification for this
+            # slot, so it fires at most once — not once per 15-min tick until the window
+            # rolls over to the next day's history key.
+            existing = history.get(key)
+            result["missed_notified"] = bool(existing and existing.get("missed_notified"))
+
+            window_closed = datetime.now() >= window_end[result["time"]]
+            should_notify = (
+                not result["ate"]
+                and not result.get("manual_override")  # already fully explained, no need to alert
+                and not result["missed_notified"]
+                and window_closed
+            )
+            if should_notify and notify_missed_meal(result["date"], result["time"]):
+                result["missed_notified"] = True
+
             history[key] = result
         save_history(HISTORY_JSON, history)
 
