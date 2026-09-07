@@ -75,6 +75,12 @@ HISTORY_JSON = os.environ.get("MEAL_HISTORY_JSON", "/data/meals.json")
 # volume this script's own container already has read-write.
 SCHEDULE_JSON = os.environ.get("SCHEDULE_JSON", "/config/schedule.json")
 
+# Manual corrections to a meal's outcome — see load_overrides()/apply_override() below.
+# Written by the Rails app (MealDetail's "corrigir à mão"), read fresh on every run so a
+# correction sticks across every future tick instead of being silently reverted (the whole
+# reason this file exists — see main()).
+OVERRIDES_JSON = os.environ.get("OVERRIDES_JSON", "/data/overrides.json")
+
 # --- Color classification thresholds (HSV, 0-255 for S and V, 0-179 for H in OpenCV) ---
 # These are starting points — calibrate with scripts/calibrate.py using real snapshots of
 # your own cats (see README > "Calibrating color detection").
@@ -448,7 +454,7 @@ def save_history(path, history):
 
 
 # ---------------------------------------------------------------------------
-# Feeding schedule
+# Feeding schedule, manual overrides
 # ---------------------------------------------------------------------------
 
 DEFAULT_SCHEDULE = [{"id": "morning", "time": "07:00"}, {"id": "evening", "time": "16:00"}]
@@ -483,6 +489,37 @@ def effective_times_for(day, schedule):
     return sorted(times)
 
 
+def load_overrides(path):
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def apply_override(result, override):
+    """
+    Layers a manual correction (see OverrideRepository / data/overrides.json, written by the
+    Rails app's MealDetail page) on top of an auto-detected result. Keeps whatever events/
+    photos the pipeline actually found — a correction shouldn't make real snapshots
+    disappear from the app — but the ate/cat/bowl/mismatch/diners verdict itself comes from
+    the override, and _no_coverage is forced off: a human confirming the outcome makes "did
+    we even watch this window" moot. This is what makes an override stick across every future
+    cron tick instead of being silently clobbered by the next run (main() used to do
+    `history[key] = result` unconditionally, with no way to know a slot had been hand-corrected).
+    """
+    diners = override.get("diners") or []
+    top = diners[0] if diners else None
+    result = dict(result)
+    result["ate"] = bool(override.get("ate"))
+    result["cat"] = top["cat"] if top else None
+    result["bowl"] = top["bowl"] if top else None
+    result["mismatch"] = bool(top["mismatch"]) if top else False
+    result["diners"] = diners
+    result["manual_override"] = True
+    result["_no_coverage"] = False
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -499,19 +536,23 @@ def main():
     )
 
     meal_times = effective_times_for(day, load_schedule(SCHEDULE_JSON))
+    overrides = load_overrides(OVERRIDES_JSON)
+    day_key = day.strftime("%Y-%m-%d")
 
     results = []
     no_coverage = {}  # time_str -> bool, kept out of `results` so --json never leaks it
     for time_str in meal_times:
         center, start, end = meal_window(day, time_str)
         result = analyze_meal(center, start, end)
+        override = overrides.get(f"{day_key} {time_str}")
+        if override is not None:
+            result = apply_override(result, override)
         print_summary(result)
         no_coverage[time_str] = result.pop("_no_coverage", False)
         results.append(result)
 
     if not args.no_history:
         history = load_history(HISTORY_JSON)
-        day_key = day.strftime("%Y-%m-%d")
         for result in results:
             key = f"{day_key} {result['time']}"
             if no_coverage[result["time"]]:

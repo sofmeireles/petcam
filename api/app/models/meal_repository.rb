@@ -2,11 +2,12 @@
 # MEAL_HISTORY_JSON (see docker-compose.yml) and shapes it for the API.
 #
 # Not an ActiveRecord model — this app has no database (see --skip-active-record in the
-# README). meals.json is the source of truth for auto-detected data; this class layers a
-# second Rails-owned JSON store on top: ScheduleRepository (which meal times exist, per day —
-# see there for why this is no longer a hardcoded MEAL_TIMES constant). Also fills in the
-# days/meal times that don't have a record yet (so "hasn't happened yet" and "nobody ate" are
-# distinguishable — see #status_for).
+# README). meals.json is the source of truth for auto-detected data; this class layers two
+# more Rails-owned JSON stores on top: ScheduleRepository (which meal times exist, per day —
+# see there for why this is no longer a hardcoded MEAL_TIMES constant) and OverrideRepository
+# (a manual correction, when the camera missed or misjudged a meal — see #build_meal). Also
+# fills in the days/meal times that don't have a record yet (so "hasn't happened yet" and
+# "nobody ate" are distinguishable — see #status_for).
 class MealRepository
   HISTORY_PATH = ENV.fetch("MEAL_HISTORY_JSON", "/data/meals.json")
 
@@ -41,20 +42,32 @@ class MealRepository
       end
     end
 
+    # `entry` is the raw auto-detected record from meals.json (or nil). A manual override, if
+    # one exists for this slot, wins over it for ate/diners/status — see OverrideRepository —
+    # so a correction takes effect immediately here, even before the next meal_report.py cron
+    # tick bakes it into meals.json itself (scripts/meal_report.py reads the same overrides
+    # file and does that on its own schedule).
     def build_meal(date, date_str, time_str, entry, with_events:)
+      override = OverrideRepository.for_slot(date_str, time_str)
+      effective = override || entry
+      diners = diners_for(effective)
+      top = diners.first
+
       meal = {
         date: date_str,
         time: time_str,
-        status: status_for(date_str, time_str, entry),
-        cat: entry && entry["cat"],
-        bowl: entry && entry["bowl"],
-        mismatch: entry ? !!entry["mismatch"] : false,
+        status: status_for(date_str, time_str, effective),
+        cat: top && top[:cat],
+        bowl: top && top[:bowl],
+        mismatch: top ? top[:mismatch] : false,
         event_count: entry ? (entry["events"] || []).size : 0,
         # Every cat that actually ate this meal, one entry per (cat, bowl) — see
         # meal_report.py's diner aggregation. Needed to tell "both cats ate" apart from "one
         # cat ate twice" (the top-level cat/bowl/mismatch above only carries the top diner),
         # which the app's per-cat cards and "esta semana" grid both depend on.
-        diners: diners_for(entry),
+        diners: diners,
+        manual_override: !!override,
+        override_note: override && override["note"]
       }
 
       if with_events
@@ -65,14 +78,15 @@ class MealRepository
       meal
     end
 
-    # "eaten" when the script recorded activity at the bowl; "pending" when the meal time
-    # hasn't arrived yet and there's simply nothing to report; "missed" when meal_report.py
-    # actually checked Frigate's events for this window and found nothing (a real negative);
-    # "unknown" when the meal time has passed but we don't even have an entry for it — the
-    # script hasn't gotten to it yet (cron lag, up to ~15min) or never ran for that slot at all
-    # (crashed, wasn't installed yet, day predates the history). Distinguishing "missed" from
-    # "unknown" matters so the app never claims "ninguém apareceu" when it actually just has no
-    # data — see README > "Estados da app".
+    # "eaten" when the script recorded activity at the bowl (or a manual override says so);
+    # "pending" when the meal time hasn't arrived yet and there's simply nothing to report;
+    # "missed" when meal_report.py actually checked Frigate's events for this window and found
+    # nothing (a real negative), or a manual override confirms nobody ate; "unknown" when the
+    # meal time has passed but we don't even have an entry for it — the script hasn't gotten to
+    # it yet (cron lag, up to ~15min) or never ran for that slot at all (crashed, wasn't
+    # installed yet, day predates the history). Distinguishing "missed" from "unknown" matters
+    # so the app never claims "ninguém apareceu" when it actually just has no data — see
+    # README > "Estados da app". `entry` here is really "effective entry" — see #build_meal.
     def status_for(date_str, time_str, entry)
       return "eaten" if entry && entry["ate"]
 
@@ -95,7 +109,7 @@ class MealRepository
         # Older records (written before diners existed) or meal_report.py's fallback path
         # (no event had both cat AND zone confidently identified) only carry the top-level
         # cat/bowl/mismatch — synthesize a single diner from those instead of losing the meal.
-        [{ cat: entry["cat"], bowl: entry["bowl"], mismatch: !!entry["mismatch"] }]
+        [ { cat: entry["cat"], bowl: entry["bowl"], mismatch: !!entry["mismatch"] } ]
       end
     end
 
@@ -110,7 +124,7 @@ class MealRepository
         duration_s: event["duration_s"],
         score: event["score"],
         snapshot_url: id && "/media/frigate/api/events/#{id}/snapshot.jpg",
-        clip_url: id && "/media/frigate/api/events/#{id}/clip.mp4",
+        clip_url: id && "/media/frigate/api/events/#{id}/clip.mp4"
       }
     end
 

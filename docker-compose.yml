@@ -52,25 +52,26 @@ services:
     # devices:
     #   - /dev/dri/renderD128:/dev/dri/renderD128
 
-  # Rails API — reads ./data/meals.json (read-only) and proxies a Frigate reachability
-  # check. No database (see api/README, generated with --skip-active-record): the JSON
-  # file written by scripts/meal_report.py is the only state, except for
-  # config/schedule.json, which this app owns itself (see
-  # api/app/models/schedule_repository.rb) — that's the one thing `./config` is mounted
-  # read-write for. Never published directly — only `web` (nginx) talks to it, over the
-  # compose network by service name.
+  # Rails API — reads ./data/meals.json (written by scripts/meal_report.py) and proxies a
+  # Frigate reachability check. No database (see api/README, generated with
+  # --skip-active-record): JSON files are the only state. `./data` and `./config` are
+  # read-write so Rails can own its own small JSON stores (schedule, manual overrides) — see
+  # api/app/models/concerns/atomic_json_store.rb for why this doesn't need a locking fight
+  # with meal_report.py's cron: each file has exactly one writer. Never published directly —
+  # only `web` (nginx) talks to it, over the compose network by service name.
   api:
     container_name: api
     build: ./api
     restart: unless-stopped
     volumes:
-      - ./data:/data:ro
+      - ./data:/data
       - ./config:/config
     environment:
       RAILS_MASTER_KEY: "${RAILS_MASTER_KEY}"
       FRIGATE_URL: http://frigate:5000
       MEAL_HISTORY_JSON: /data/meals.json
       SCHEDULE_JSON: /config/schedule.json
+      OVERRIDES_JSON: /data/overrides.json
     depends_on:
       - frigate
 

@@ -12,5 +12,8 @@ Rails.application.routes.draw do
 
     get "schedule", to: "schedule#show"
     put "schedule", to: "schedule#update"
+
+    put "meals/:date/:time/override", to: "overrides#update"
+    delete "meals/:date/:time/override", to: "overrides#destroy"
   end
 end

@@ -32,6 +32,7 @@ async function sendJSON(method, path, body) {
 }
 
 const putJSON = (path, body) => sendJSON("PUT", path, body);
+const deleteJSON = (path, body) => sendJSON("DELETE", path, body);
 
 export function getStatus() {
   return getJSON("/status");
@@ -58,6 +59,18 @@ export function getSchedule() {
 // `entries` — the whole list, full-replace (same simple semantics as saveOverride below).
 export function saveSchedule(entries) {
   return putJSON("/schedule", { meal_times: entries });
+}
+
+// --- Manual meal override (MealDetail's "corrigir à mão") — see
+// api/app/models/override_repository.rb. Both return the recomputed meal so the caller can
+// swap it straight into state without a second fetch. ---
+
+export function saveOverride(date, time, { ate, diners, note }) {
+  return putJSON(`/meals/${date}/${encodeURIComponent(time)}/override`, { ate, diners, note });
+}
+
+export function deleteOverride(date, time) {
+  return deleteJSON(`/meals/${date}/${encodeURIComponent(time)}/override`);
 }
 
 // Local calendar date as YYYY-MM-DD (not UTC — meal times are local, see meal_report.py).

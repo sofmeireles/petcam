@@ -3,10 +3,26 @@ import { useNavigate, useParams } from "react-router-dom";
 import CatAvatar from "../components/CatAvatar";
 import Lightbox from "../components/Lightbox";
 import Snapshot from "../components/Snapshot";
-import { getMealsForDate } from "../api";
+import { getMealsForDate, saveOverride, deleteOverride } from "../api";
 import { plateLabel, formatDate } from "../labels";
 import { badgeText, catRows } from "../mealState";
 import useMinuteTick from "../useMinuteTick";
+
+const BOWLS = ["left_bowl", "right_bowl"];
+
+// catRows(meal) already gives one row per known cat (CATS order) with the currently-derived
+// ate/bowl — the override form just needs a mutable copy of that to start from, so only what's
+// actually wrong needs changing before submitting the whole corrected set (see
+// api/app/models/override_repository.rb's docstring for why it's full-slot replace, not a
+// per-cat patch).
+function initOverrideRows(cats) {
+  return cats.map((cat) => ({
+    apiValue: cat.apiValue,
+    name: cat.name,
+    ate: cat.ate,
+    bowl: cat.bowl || BOWLS[0],
+  }));
+}
 
 // Triggers a browser download for each URL — staggered slightly so multiple simultaneous
 // clicks on the same anchor-less <a download> don't get silently coalesced by the browser.
@@ -35,6 +51,12 @@ export default function MealDetail() {
   const [lightbox, setLightbox] = useState(null); // { event, catName }
   useMinuteTick();
 
+  const [editingOverride, setEditingOverride] = useState(false);
+  const [overrideRows, setOverrideRows] = useState(null);
+  const [overrideNote, setOverrideNote] = useState("");
+  const [overrideSaving, setOverrideSaving] = useState(false);
+  const [overrideError, setOverrideError] = useState(null);
+
   useEffect(() => {
     setMeals(null);
     setError(null);
@@ -57,6 +79,51 @@ export default function MealDetail() {
     setLightbox({ event, catName });
   }
 
+  function startOverrideEdit() {
+    setOverrideRows(initOverrideRows(cats));
+    setOverrideNote(meal.override_note || "");
+    setOverrideError(null);
+    setEditingOverride(true);
+  }
+
+  function updateOverrideRow(index, patch) {
+    setOverrideRows((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+
+  // Swaps the freshly (un)corrected meal straight into local state — the API always returns
+  // the recomputed slot (see Api::OverridesController#recomputed_meal), so no refetch needed.
+  function applyUpdatedMeal(updated) {
+    setMeals((ms) => ms.map((m) => (m.time === updated.time ? updated : m)));
+  }
+
+  async function submitOverride() {
+    setOverrideSaving(true);
+    setOverrideError(null);
+    try {
+      const diners = overrideRows.filter((r) => r.ate).map((r) => ({ cat: r.apiValue, bowl: r.bowl }));
+      const { meal: updated } = await saveOverride(date, time, { ate: diners.length > 0, diners, note: overrideNote });
+      applyUpdatedMeal(updated);
+      setEditingOverride(false);
+    } catch (err) {
+      setOverrideError(err.message);
+    } finally {
+      setOverrideSaving(false);
+    }
+  }
+
+  async function revertOverride() {
+    setOverrideSaving(true);
+    setOverrideError(null);
+    try {
+      const { meal: updated } = await deleteOverride(date, time);
+      applyUpdatedMeal(updated);
+    } catch (err) {
+      setOverrideError(err.message);
+    } finally {
+      setOverrideSaving(false);
+    }
+  }
+
   return (
     <section className="screen detail">
       <div className="detail__header">
@@ -70,6 +137,60 @@ export default function MealDetail() {
       </div>
 
       {badge && <span className="detail__badge">{badge}</span>}
+
+      {meal.manual_override && !editingOverride && (
+        <div className="override-banner">
+          <span>corrigido à mão{meal.override_note ? ` · ${meal.override_note}` : ""}</span>
+          <button type="button" className="override-banner__revert" onClick={revertOverride} disabled={overrideSaving}>
+            reverter
+          </button>
+        </div>
+      )}
+
+      {!editingOverride && (
+        <button type="button" className="override-edit-btn" onClick={startOverrideEdit} disabled={overrideSaving}>
+          {meal.manual_override ? "editar correção" : "não foi bem assim? corrigir à mão"}
+        </button>
+      )}
+
+      {editingOverride && (
+        <div className="override-form">
+          {overrideRows.map((row, i) => (
+            <div className="override-form__row" key={row.apiValue}>
+              <label className="override-form__ate">
+                <input type="checkbox" checked={row.ate} onChange={(e) => updateOverrideRow(i, { ate: e.target.checked })} />
+                {row.name} comeu
+              </label>
+              {row.ate && (
+                <select
+                  className="override-form__bowl"
+                  value={row.bowl}
+                  onChange={(e) => updateOverrideRow(i, { bowl: e.target.value })}
+                >
+                  <option value="left_bowl">prato esquerdo</option>
+                  <option value="right_bowl">prato direito</option>
+                </select>
+              )}
+            </div>
+          ))}
+          <input
+            type="text"
+            className="override-form__note"
+            placeholder="nota (opcional)"
+            value={overrideNote}
+            onChange={(e) => setOverrideNote(e.target.value)}
+          />
+          {overrideError && <p className="error">{overrideError}</p>}
+          <div className="override-form__actions">
+            <button type="button" className="save-btn" onClick={submitOverride} disabled={overrideSaving}>
+              {overrideSaving ? "a guardar…" : "guardar correção"}
+            </button>
+            <button type="button" className="cancel-btn" onClick={() => setEditingOverride(false)} disabled={overrideSaving}>
+              cancelar
+            </button>
+          </div>
+        </div>
+      )}
 
       {cats.map((cat) => {
         const catEvents = (meal.events || []).filter((e) => e.estimated_cat === cat.apiValue);
