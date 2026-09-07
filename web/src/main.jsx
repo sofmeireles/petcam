@@ -9,6 +9,7 @@ import App from "./App.jsx";
 import Today from "./pages/Today.jsx";
 import History from "./pages/History.jsx";
 import MealDetail from "./pages/MealDetail.jsx";
+import Settings from "./pages/Settings.jsx";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
@@ -18,6 +19,7 @@ createRoot(document.getElementById("root")).render(
           <Route index element={<Today />} />
           <Route path="history" element={<History />} />
           <Route path="meal/:date/:time" element={<MealDetail />} />
+          <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>
     </BrowserRouter>

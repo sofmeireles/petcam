@@ -3,7 +3,7 @@ import StatusBanner from "./components/StatusBanner";
 
 export default function App() {
   const { pathname } = useLocation();
-  const isDetail = pathname.startsWith("/meal/");
+  const isDetail = pathname.startsWith("/meal/") || pathname === "/settings";
 
   return (
     <div className="app">

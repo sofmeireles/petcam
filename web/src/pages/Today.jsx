@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import CatAvatar from "../components/CatAvatar";
+import GearButton from "../components/GearButton";
 import MealCard from "../components/MealCard";
 import WeekOverview from "../components/WeekOverview";
 import { CATS } from "../cats";
@@ -29,6 +30,7 @@ export default function Today() {
           {CATS.map((cat) => (
             <CatAvatar key={cat.id} cat={cat} size={34} />
           ))}
+          <GearButton />
         </div>
       </header>
       <div className="screen__date">{fmtDateLabel(new Date())}</div>

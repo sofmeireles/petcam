@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import CatAvatar from "../components/CatAvatar";
+import GearButton from "../components/GearButton";
 import MealCard from "../components/MealCard";
 import { CATS } from "../cats";
 import { getMeals, isoDaysAgo, todayISO } from "../api";
@@ -66,6 +67,7 @@ export default function History() {
           {CATS.map((cat) => (
             <CatAvatar key={cat.id} cat={cat} size={34} />
           ))}
+          <GearButton />
         </div>
       </header>
 
