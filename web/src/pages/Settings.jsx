@@ -10,14 +10,6 @@ import {
   unsubscribeFromPushNotifications,
 } from "../push";
 
-// Fixed preset slots offered in the time picker. The backend accepts any HH:MM (ScheduleRepository::TIME_RE), so a row loaded with a
-// time outside this list still needs to show correctly — see timeOptionsFor below.
-const TIME_OPTIONS = ["06:00", "06:30", "07:00", "07:30", "08:00", "12:00", "15:00", "16:00", "16:30", "17:00", "20:00", "22:00"];
-
-function timeOptionsFor(time) {
-  return TIME_OPTIONS.includes(time) ? TIME_OPTIONS : [...TIME_OPTIONS, time].sort();
-}
-
 function emptyRow() {
   return { id: null, time: "07:00", dated: false, from: "", to: "", note: "" };
 }
@@ -149,17 +141,12 @@ export default function Settings() {
               {rows.map((row, i) => (
                 <div className="schedule-row" key={row.id || `new-${i}`}>
                   <div className="schedule-row__main">
-                    <select
+                    <input
+                      type="time"
                       className="schedule-row__time"
                       value={row.time}
                       onChange={(e) => updateRow(i, { time: e.target.value })}
-                    >
-                      {timeOptionsFor(row.time).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                    />
                     <button
                       type="button"
                       className="schedule-row__remove"
