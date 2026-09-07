@@ -11,6 +11,10 @@ data/*.csv
 data/*.log
 !data/.gitkeep
 
+# Debug/calibration crops from scripts/calibrate.py --save (personal cat photos, throwaway
+# debug output — see README > "Calibrating color detection")
+data/calibration/
+
 # Frigate state/cache files that sometimes show up under config/
 config/*.db
 config/*.db-shm

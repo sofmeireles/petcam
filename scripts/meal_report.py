@@ -89,9 +89,21 @@ API_URL = os.environ.get("API_URL", "http://api:80")
 # These are starting points — calibrate with scripts/calibrate.py using real snapshots of
 # your own cats (see README > "Calibrating color detection").
 
-# If the crop's median saturation is below this, the camera is assumed to be in infrared
-# mode (monochrome image) and classification switches to brightness-based.
+# If the crop's saturation signal (see saturation_signal() below) is below this, the camera
+# is assumed to be in infrared mode (monochrome image) and classification switches to
+# brightness-based.
 MIN_COLOR_SATURATION = 40
+
+# Percentile used to summarize a crop's saturation (see saturation_signal()). Found
+# 2026-09-07, after the camera swap: a plain median (or mean) is computed over the *whole*
+# detector box, and a loose box often includes a lot of low-saturation background (light
+# tile floor) — enough of it that the median stayed below MIN_COLOR_SATURATION even for a
+# clear, full-color daylight photo of the orange/white cat, silently routing it through the
+# IR/brightness path instead of the intended hue-based one. A high percentile instead asks
+# "is there a meaningfully-sized patch of real color anywhere in this crop", which survives
+# a background-heavy box as long as the cat itself (not necessarily most of the box) is
+# clearly colored.
+SATURATION_PERCENTILE = 90
 
 # --- IR mode (black & white) ---
 # Orange/white fur reflects a lot of infrared and comes out bright; black fur absorbs it
@@ -199,6 +211,16 @@ def get_snapshot(event):
 # Cat classification by color/brightness (day/IR hybrid)
 # ---------------------------------------------------------------------------
 
+def saturation_signal(s):
+    """
+    Summarizes a crop's HSV saturation channel into the single number that decides IR vs.
+    color mode below. A high percentile rather than the median/mean — see
+    SATURATION_PERCENTILE's comment for why (a loose detector box often includes a lot of
+    low-saturation background, which a whole-crop average lets dominate the reading).
+    """
+    return float(np.percentile(s, SATURATION_PERCENTILE))
+
+
 def classify_cat(img_bgr):
     """
     Returns (cat, confidence, mode) for a BGR crop of the cat.
@@ -216,9 +238,8 @@ def classify_cat(img_bgr):
 
     hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
     h, s, v = cv2.split(hsv)
-    median_saturation = float(np.median(s))
 
-    if median_saturation < MIN_COLOR_SATURATION:
+    if saturation_signal(s) < MIN_COLOR_SATURATION:
         # --- infrared mode: decide by average brightness ---
         avg_brightness = float(np.mean(v))
         diff = abs(avg_brightness - IR_BRIGHTNESS_THRESHOLD)

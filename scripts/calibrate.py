@@ -10,7 +10,8 @@ Runs inside the container:
 
 For each of the last N cat events, prints:
   - the zone it was detected in (left/right bowl)
-  - the crop's median saturation (decides whether the classifier goes color or IR mode)
+  - the crop's saturation signal (decides whether the classifier goes color or IR mode —
+    see meal_report.saturation_signal())
   - average brightness (used in IR mode)
   - the fraction of "orange" hue pixels (used in color mode)
   - the classifier's current verdict (reuses meal_report.classify_cat)
@@ -40,6 +41,7 @@ from meal_report import (  # noqa: E402
     event_zone,
     fetch_json,
     get_snapshot,
+    saturation_signal,
 )
 
 
@@ -68,7 +70,7 @@ def main():
         print("No 'cat' events yet — let Frigate detect a few first.")
         return
 
-    print(f"{'event':<10} {'zone':<14} {'med.sat':>8} {'bright':>7} {'%orange':>8} {'verdict':<18} mode")
+    print(f"{'event':<10} {'zone':<14} {'sat':>8} {'bright':>7} {'%orange':>8} {'verdict':<18} mode")
     print("-" * 88)
 
     for event in events:
@@ -85,7 +87,7 @@ def main():
 
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
         h, s, v = cv2.split(hsv)
-        median_saturation = float(np.median(s))
+        sat_signal = saturation_signal(s)
         avg_brightness = float(np.mean(v))
         orange_mask = (h >= ORANGE_HUE_MIN) & (h <= ORANGE_HUE_MAX)
         orange_fraction = float(np.count_nonzero(orange_mask)) / h.size
@@ -93,9 +95,9 @@ def main():
         cat, confidence, mode = classify_cat(img)
         verdict = f"{cat} ({confidence:.2f})" if cat else "?"
 
-        ir_flag = " [IR]" if median_saturation < MIN_COLOR_SATURATION else ""
+        ir_flag = " [IR]" if sat_signal < MIN_COLOR_SATURATION else ""
         print(
-            f"{event['id']:<10} {zone:<14} {median_saturation:>8.1f} {avg_brightness:>7.1f} "
+            f"{event['id']:<10} {zone:<14} {sat_signal:>8.1f} {avg_brightness:>7.1f} "
             f"{orange_fraction * 100:>7.1f}% {verdict:<18} {mode}{ir_flag}"
         )
 
