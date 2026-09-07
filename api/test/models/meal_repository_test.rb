@@ -39,4 +39,12 @@ class MealRepositoryTest < ActiveSupport::TestCase
     assert meals_at(Time.local(2026, 9, 20)).first[:media_expired]
     refute meals_at(Time.local(2026, 9, 4)).first[:media_expired]
   end
+
+  test "meals at times removed from the schedule stay visible" do
+    write_json("MEAL_HISTORY_JSON", { "2026-09-03 09:30" => { "ate" => true, "cat" => "black", "bowl" => "right_bowl", "events" => [] } })
+    OverrideRepository.save("2026-09-03", "21:30", ate: false, diners: [])
+
+    times = meals_at(Time.local(2026, 9, 4)).map { |m| m[:time] }
+    assert_equal %w[07:00 09:30 16:00 21:30], times
+  end
 end

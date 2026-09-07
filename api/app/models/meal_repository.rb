@@ -30,10 +30,20 @@ class MealRepository
     def meal_slots(date, with_events:)
       history = AtomicJsonStore.read(HISTORY_PATH, default: {})
       date_str = date.strftime("%Y-%m-%d")
-      ScheduleRepository.effective_times_for(date).map do |time_str|
+      times = (ScheduleRepository.effective_times_for(date) + recorded_times_for(date_str, history)).uniq.sort
+      times.map do |time_str|
         entry = history["#{date_str} #{time_str}"]
         build_meal(date, date_str, time_str, entry, with_events: with_events)
       end
+    end
+
+    # Times on date_str with a record or a manual override, even if the current schedule no
+    # longer includes them: removing a meal time stops future checks but never hides a meal
+    # that already happened.
+    def recorded_times_for(date_str, history)
+      prefix = "#{date_str} "
+      recorded = history.keys.select { |k| k.start_with?(prefix) }.map { |k| k.delete_prefix(prefix) }
+      recorded + OverrideRepository.times_for(date_str)
     end
 
     # `entry` is the raw record from meals.json, or nil. A manual override wins over it, and

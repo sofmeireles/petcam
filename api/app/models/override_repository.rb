@@ -22,6 +22,12 @@ class OverrideRepository
       AtomicJsonStore.read(OVERRIDES_PATH, default: {})["#{date_str} #{time_str}"]
     end
 
+    # Every "HH:MM" with an override on date_str.
+    def times_for(date_str)
+      prefix = "#{date_str} "
+      AtomicJsonStore.read(OVERRIDES_PATH, default: {}).keys.select { |k| k.start_with?(prefix) }.map { |k| k.delete_prefix(prefix) }
+    end
+
     # `diners` is an array of {"cat" => ..., "bowl" => ...} (unvalidated). `ate: false` means
     # "confirmed nobody ate".
     def save(date_str, time_str, ate:, diners:, note: nil)
