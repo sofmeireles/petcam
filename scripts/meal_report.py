@@ -25,8 +25,10 @@ import numpy as np
 # CONFIG — adjust here, no need to touch the rest of the script.
 # ---------------------------------------------------------------------------
 
-# Fixed meal times ("HH:MM", local time) — matches the feeder's own drop schedule.
-MEAL_TIMES = ["07:00", "16:00"]
+# Meal times are no longer a hardcoded constant here — see load_schedule()/effective_times_for()
+# below, which read the same config/schedule.json the Rails app's Settings page writes to
+# (see api/app/models/schedule_repository.rb). Editing the schedule from the app takes effect
+# on this script's very next run, no restart needed.
 
 # How many minutes before/after the fixed time still count as that meal.
 # Cats don't eat on the dot, but neighboring meals shouldn't bleed into each other either.
@@ -67,6 +69,11 @@ EXPECTED_CAT = {
 # Where the meal history (JSON) accumulates, ready to be read by a future app.
 # Default path is what docker-compose mounts at /data.
 HISTORY_JSON = os.environ.get("MEAL_HISTORY_JSON", "/data/meals.json")
+
+# The feeding schedule — see load_schedule()/effective_times_for() below. Written by the
+# Rails app (Settings page); default path is what docker-compose mounts at /config, same
+# volume this script's own container already has read-write.
+SCHEDULE_JSON = os.environ.get("SCHEDULE_JSON", "/config/schedule.json")
 
 # --- Color classification thresholds (HSV, 0-255 for S and V, 0-179 for H in OpenCV) ---
 # These are starting points — calibrate with scripts/calibrate.py using real snapshots of
@@ -441,6 +448,42 @@ def save_history(path, history):
 
 
 # ---------------------------------------------------------------------------
+# Feeding schedule
+# ---------------------------------------------------------------------------
+
+DEFAULT_SCHEDULE = [{"id": "morning", "time": "07:00"}, {"id": "evening", "time": "16:00"}]
+
+
+def load_schedule(path):
+    if not os.path.exists(path):
+        return DEFAULT_SCHEDULE
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f).get("meal_times", DEFAULT_SCHEDULE)
+
+
+def effective_times_for(day, schedule):
+    """
+    Every distinct "HH:MM" that applies on `day` (a datetime at midnight), sorted. An entry
+    with no "from"/"to" is permanent (applies every day); one with both is a dated, inclusive
+    range (can be a single day) — e.g. "also fed at 22:00 that one night".
+
+    Must match ScheduleRepository#effective_times_for in
+    api/app/models/schedule_repository.rb — the one piece of this feature still duplicated by
+    hand across languages, since it's a small stable algorithm, not data (the data itself now
+    lives in one shared file, config/schedule.json, instead of a MEAL_TIMES constant
+    hardcoded separately in each language).
+    """
+    day_str = day.strftime("%Y-%m-%d")
+    times = set()
+    for entry in schedule:
+        start, end = entry.get("from"), entry.get("to")
+        if start and end and not (start <= day_str <= end):
+            continue
+        times.add(entry["time"])
+    return sorted(times)
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -455,9 +498,11 @@ def main():
         hour=0, minute=0, second=0, microsecond=0
     )
 
+    meal_times = effective_times_for(day, load_schedule(SCHEDULE_JSON))
+
     results = []
     no_coverage = {}  # time_str -> bool, kept out of `results` so --json never leaks it
-    for time_str in MEAL_TIMES:
+    for time_str in meal_times:
         center, start, end = meal_window(day, time_str)
         result = analyze_meal(center, start, end)
         print_summary(result)

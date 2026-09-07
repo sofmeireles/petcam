@@ -1,15 +1,14 @@
 # MealRepository — reads the meal history written by scripts/meal_report.py from
-# MEAL_HISTORY_JSON (mounted read-only, see docker-compose.yml) and shapes it for the API.
+# MEAL_HISTORY_JSON (see docker-compose.yml) and shapes it for the API.
 #
 # Not an ActiveRecord model — this app has no database (see --skip-active-record in the
-# README). The JSON file is the source of truth; this class only adds a thin read/cache
-# layer and fills in the days/meal times that don't have a record yet (so "hasn't happened
-# yet" and "nobody ate" are distinguishable — see #status_for).
+# README). meals.json is the source of truth for auto-detected data; this class layers a
+# second Rails-owned JSON store on top: ScheduleRepository (which meal times exist, per day —
+# see there for why this is no longer a hardcoded MEAL_TIMES constant). Also fills in the
+# days/meal times that don't have a record yet (so "hasn't happened yet" and "nobody ate" are
+# distinguishable — see #status_for).
 class MealRepository
   HISTORY_PATH = ENV.fetch("MEAL_HISTORY_JSON", "/data/meals.json")
-
-  # Must match MEAL_TIMES in scripts/meal_report.py.
-  MEAL_TIMES = ["07:00", "16:00"].freeze
 
   # Must match record.alerts.retain.days / snapshots.retain.default in config/config.yml —
   # clips and snapshots older than this no longer exist on the Frigate side.
@@ -36,7 +35,7 @@ class MealRepository
     def meal_slots(date, with_events:)
       history = load_history
       date_str = date.strftime("%Y-%m-%d")
-      MEAL_TIMES.map do |time_str|
+      ScheduleRepository.effective_times_for(date).map do |time_str|
         entry = history["#{date_str} #{time_str}"]
         build_meal(date, date_str, time_str, entry, with_events: with_events)
       end

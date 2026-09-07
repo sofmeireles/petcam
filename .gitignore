@@ -17,6 +17,18 @@ config/*.db-shm
 config/*.db-wal
 config/logs/
 
+# Feeding schedule — runtime state written by the Rails app's Settings page (see
+# api/app/models/schedule_repository.rb), not deploy-time config. Gitignored for the same
+# reason data/*.json is above: it changes from the app, not from a commit, and tracking it
+# would just recreate the "stale hand-edited diff sitting in the working tree" problem this
+# feature exists to fix.
+config/schedule.json
+config/schedule.json.lock
+
+# AtomicJsonStore's lock files for the data/*.json stores above (see
+# api/app/models/concerns/atomic_json_store.rb) — same reasoning, one per store.
+data/*.json.lock
+
 # Python
 __pycache__/
 *.pyc

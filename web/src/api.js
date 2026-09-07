@@ -11,6 +11,28 @@ async function getJSON(path) {
   return res.json();
 }
 
+// PUT/POST/DELETE with a JSON body — ActionController::API parses JSON bodies by default, no
+// Rails-side config needed. Throws with any `errors`/`error` the API sent back (see e.g.
+// Api::ScheduleController's 422 style) so callers can show it, not just "HTTP 422".
+async function sendJSON(method, path, body) {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = await res
+      .json()
+      .then((data) => (data.errors || [data.error]).filter(Boolean).join(", "))
+      .catch(() => null);
+    throw new Error(detail || `${path} → HTTP ${res.status}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+const putJSON = (path, body) => sendJSON("PUT", path, body);
+
 export function getStatus() {
   return getJSON("/status");
 }
@@ -25,6 +47,17 @@ export function getMeals({ from, to } = {}) {
 
 export function getMealsForDate(date) {
   return getJSON(`/meals/${date}`);
+}
+
+// --- Feeder schedule (Settings page) — see api/app/models/schedule_repository.rb ---
+
+export function getSchedule() {
+  return getJSON("/schedule");
+}
+
+// `entries` — the whole list, full-replace (same simple semantics as saveOverride below).
+export function saveSchedule(entries) {
+  return putJSON("/schedule", { meal_times: entries });
 }
 
 // Local calendar date as YYYY-MM-DD (not UTC — meal times are local, see meal_report.py).

@@ -9,5 +9,8 @@ Rails.application.routes.draw do
     get "status", to: "status#show"
     get "meals", to: "meals#index"
     get "meals/:date", to: "meals#show"
+
+    get "schedule", to: "schedule#show"
+    put "schedule", to: "schedule#update"
   end
 end
