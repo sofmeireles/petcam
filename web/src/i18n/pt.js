@@ -60,12 +60,16 @@ export default {
   "detail.downloadPhotos": "↓ Descarregar fotos do {name}",
   "detail.mediaExpired": "Vídeo já não disponível — gravações guardadas só 7 dias.",
   "detail.unidentifiedPhotos": "fotos sem gato identificado",
+  "detail.allEvents": "todos os eventos desta janela ({count}) · para conferir a olho se a deteção falhou",
+  "detail.eventCat": "{name} ({confidence}%)",
+  "detail.eventUnidentified": "gato não identificado",
 
   "photo.alt": "foto · {name}",
   "photo.altUnidentified": "foto · gato não identificado",
 
   "lightbox.close": "Fechar",
-  "lightbox.meta": "{duration}s · confiança {confidence}% · modo {mode}",
+  "lightbox.meta": "{zone} · {duration}s · confiança {confidence}% · modo {mode}",
+  "lightbox.noZone": "sem zona",
   "lightbox.downloadPhoto": "↓ Descarregar foto",
   "lightbox.downloadClip": "↓ Descarregar clip",
 

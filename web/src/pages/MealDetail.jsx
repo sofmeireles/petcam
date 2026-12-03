@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import CatAvatar from "../components/CatAvatar";
+import { catByApiValue } from "../cats";
 import Lightbox from "../components/Lightbox";
 import Snapshot from "../components/Snapshot";
 import { getMealsForDate, saveOverride, deleteOverride } from "../api";
@@ -34,6 +35,17 @@ function downloadAll(urls) {
       a.click();
     }, i * 200);
   });
+}
+
+// Caption for the all-events grid. Shows the zone even when it's missing: a real meal whose
+// zone never matched is invisible to the detected diners, however confident the cat guess.
+function eventAuditLabel(event, t) {
+  const cat = event.estimated_cat ? catByApiValue(event.estimated_cat) : null;
+  const catPart = cat
+    ? t("detail.eventCat", { name: cat.name, confidence: Math.round((event.confidence || 0) * 100) })
+    : t("detail.eventUnidentified");
+  const zonePart = event.zone ? plateLabel(event.zone, t) : t("lightbox.noZone");
+  return `${catPart} · ${zonePart}`;
 }
 
 export default function MealDetail() {
@@ -264,6 +276,29 @@ export default function MealDetail() {
                 <Snapshot src={event.snapshot_url} alt={t("photo.altUnidentified")} />
                 <span className="photo-thumb__play" />
               </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {meal.events?.length > 0 && !meal.media_expired && (
+        <div className="cat-section">
+          <div className="cat-section__text">
+            <span className="cat-section__subtitle">{t("detail.allEvents", { count: meal.events.length })}</span>
+          </div>
+          <div className="photo-grid">
+            {meal.events.map((event) => (
+              <div className="event-audit-item" key={event.event_id}>
+                <button
+                  type="button"
+                  className="photo-thumb"
+                  onClick={() => openLightbox(event, catByApiValue(event.estimated_cat)?.name || "?")}
+                >
+                  <Snapshot src={event.snapshot_url} alt={eventAuditLabel(event, t)} />
+                  <span className="photo-thumb__play" />
+                </button>
+                <span className="event-audit-item__meta">{eventAuditLabel(event, t)}</span>
+              </div>
             ))}
           </div>
         </div>

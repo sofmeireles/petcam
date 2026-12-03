@@ -61,12 +61,16 @@ export default {
   "detail.downloadPhotos": "↓ Download {name}'s photos",
   "detail.mediaExpired": "Video no longer available — recordings are only kept for 7 days.",
   "detail.unidentifiedPhotos": "photos with no identified cat",
+  "detail.allEvents": "all events in this window ({count}) · to check by eye whether detection failed",
+  "detail.eventCat": "{name} ({confidence}%)",
+  "detail.eventUnidentified": "unidentified cat",
 
   "photo.alt": "photo · {name}",
   "photo.altUnidentified": "photo · unidentified cat",
 
   "lightbox.close": "Close",
-  "lightbox.meta": "{duration}s · confidence {confidence}% · mode {mode}",
+  "lightbox.meta": "{zone} · {duration}s · confidence {confidence}% · mode {mode}",
+  "lightbox.noZone": "no zone",
   "lightbox.downloadPhoto": "↓ Download photo",
   "lightbox.downloadClip": "↓ Download clip",
 

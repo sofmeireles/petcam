@@ -1,5 +1,6 @@
 import Snapshot from "./Snapshot";
 import { useT } from "../i18n";
+import { plateLabel } from "../labels";
 
 // Photo + clip viewer opened from a meal-detail photo grid. Shows the event's snapshot and
 // its video clip inline (with controls) plus download links for both — same-origin URLs via
@@ -20,6 +21,7 @@ export default function Lightbox({ event, catName, onClose }) {
         <div className="lightbox-label">{alt}</div>
         <div className="lightbox-meta">
           {t("lightbox.meta", {
+            zone: event.zone ? plateLabel(event.zone, t) : t("lightbox.noZone"),
             duration: event.duration_s,
             confidence: Math.round((event.confidence || 0) * 100),
             mode: event.mode,
