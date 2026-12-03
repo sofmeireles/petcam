@@ -1,35 +1,14 @@
-# Compatibility patch: the `webpush` gem (1.1.0 — the latest release; checked
-# `gem list -r webpush --all`, no newer fix exists) constructs and mutates
-# OpenSSL::PKey::EC objects in a way OpenSSL 3.0 no longer allows —
-# "pkeys are immutable on OpenSSL 3.0" (OpenSSL::PKey::PKeyError). Confirmed reproducible on
-# this app's own Ruby (3.4.10, see api/.ruby-version / api/Dockerfile's `ruby:$RUBY_VERSION-slim`
-# base), which bundles openssl gem 3.0 — this breaks in the real deployed container, every time,
-# not just in some edge case.
+# The `webpush` gem (1.1.0, the latest release) mutates OpenSSL::PKey::EC objects after
+# construction, which OpenSSL 3 forbids ("pkeys are immutable on OpenSSL 3.0"), so every
+# push send fails on this app's Ruby. Three call sites are patched below to build keys
+# without mutating them:
 #
-# Three call sites are affected, all patched below:
-#   1. Webpush::VapidKey#initialize (used by every one of .generate_key/.from_keys/.from_pem) —
-#      `OpenSSL::PKey::EC.new(...).generate_key`, the exact pattern OpenSSL 3 forbids.
-#   2. Its public_key=/private_key= setters (used by .from_keys, so this hits on EVERY push
-#      send, not just one-time key generation — Api::Internal::NotificationsController rebuilds
-#      a VapidKey from the stored VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY env vars on every call) —
-#      same forbidden mutate-in-place pattern.
-#   3. Webpush::Encryption.encrypt's per-message ephemeral ECDH key — identical pattern again.
+#   1. VapidKey#initialize            — EC.generate instead of EC.new(...).generate_key
+#   2. VapidKey#public_key=/private_key= — rebuild the key from DER instead of assigning
+#   3. Encryption.encrypt's ephemeral key — EC.generate again; the rest is upstream verbatim
 #
-# The fix in all three cases: never mutate an OpenSSL::PKey::EC after construction.
-#   - Fresh keys (VapidKey#initialize, the encryption module's ephemeral key) use the modern,
-#     OpenSSL-3-safe OpenSSL::PKey::EC.generate(group) instead of .new(group).generate_key.
-#   - Reconstructing a key from stored raw private/public bytes (VapidKey's setters, needed to
-#     turn VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY back into a signable key on every send) hand-builds
-#     the SEC1 ECPrivateKey DER structure and reads it via OpenSSL::PKey.read, instead of
-#     assigning into an existing object.
-# Verified end-to-end before writing this patch: generate -> extract raw bytes -> rebuild ->
-# JWT sign/verify round-trips correctly, and Encryption.encrypt produces valid ciphertext.
-#
-# Webpush::VapidKey#from_pem and #to_pem are NOT patched — neither is used anywhere in this
-# app (VAPID keys are stored as base64 strings in env vars, not PEM files) — so they're left as
-# upstream ships them, still broken if anyone reaches for them later.
-#
-# Safe to delete once a webpush release fixes this upstream — check its CHANGELOG before removing.
+# VapidKey#from_pem/#to_pem are left unpatched (unused here). Delete this file once a webpush
+# release fixes it upstream.
 
 require "webpush"
 
@@ -53,8 +32,7 @@ module Webpush
       @curve = nil
     end
 
-    # An OpenSSL::PKey::EC built fresh from @private_key_bn/@public_key_point, memoized until
-    # either setter above changes them — never mutated in place (see file comment for why).
+    # Built fresh from the stored key material and memoized until a setter changes it.
     def curve
       @curve ||= build_curve
     end
@@ -78,11 +56,7 @@ module Webpush
 
   module Encryption
     class << self
-      # Identical to the original Webpush::Encryption.encrypt (see the gem source) except the
-      # ephemeral server key's construction — 2 broken lines replaced with 1 working line, see
-      # file comment above. Everything else (HKDF derivation, AES-128-GCM encryption, header
-      # packing) is unchanged from upstream; the private helpers it calls (encrypt_payload,
-      # convert16bit, assert_arguments) are still the originals, untouched by this patch.
+      # Upstream's implementation except for the ephemeral key construction.
       def encrypt(message, p256dh, auth)
         assert_arguments(message, p256dh, auth)
 

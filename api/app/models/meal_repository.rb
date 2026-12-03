@@ -1,18 +1,12 @@
-# MealRepository — reads the meal history written by scripts/meal_report.py from
-# MEAL_HISTORY_JSON (see docker-compose.yml) and shapes it for the API.
-#
-# Not an ActiveRecord model — this app has no database (see --skip-active-record in the
-# README). meals.json is the source of truth for auto-detected data; this class layers two
-# more Rails-owned JSON stores on top: ScheduleRepository (which meal times exist, per day —
-# see there for why this is no longer a hardcoded MEAL_TIMES constant) and OverrideRepository
-# (a manual correction, when the camera missed or misjudged a meal — see #build_meal). Also
-# fills in the days/meal times that don't have a record yet (so "hasn't happened yet" and
-# "nobody ate" are distinguishable — see #status_for).
+# Meal history as the API serves it. meals.json (written by scripts/meal_report.py) is the
+# source of truth for what the camera saw; on top of that, ScheduleRepository decides which
+# meal slots exist on a given day and OverrideRepository applies manual corrections. Slots
+# without a record yet are filled in, so "hasn't happened yet", "nobody ate" and "no data"
+# stay distinguishable (see #status_for).
 class MealRepository
   HISTORY_PATH = ENV.fetch("MEAL_HISTORY_JSON", "/data/meals.json")
 
-  # Must match record.alerts.retain.days / snapshots.retain.default in config/config.yml —
-  # clips and snapshots older than this no longer exist on the Frigate side.
+  # Must match the record/snapshots retention in config/config.yml.
   MEDIA_RETENTION_DAYS = 7
 
   class << self
@@ -28,13 +22,13 @@ class MealRepository
     end
 
     def last_updated_at
-      current_mtime
+      AtomicJsonStore.mtime(HISTORY_PATH)
     end
 
     private
 
     def meal_slots(date, with_events:)
-      history = load_history
+      history = AtomicJsonStore.read(HISTORY_PATH, default: {})
       date_str = date.strftime("%Y-%m-%d")
       ScheduleRepository.effective_times_for(date).map do |time_str|
         entry = history["#{date_str} #{time_str}"]
@@ -42,11 +36,8 @@ class MealRepository
       end
     end
 
-    # `entry` is the raw auto-detected record from meals.json (or nil). A manual override, if
-    # one exists for this slot, wins over it for ate/diners/status — see OverrideRepository —
-    # so a correction takes effect immediately here, even before the next meal_report.py cron
-    # tick bakes it into meals.json itself (scripts/meal_report.py reads the same overrides
-    # file and does that on its own schedule).
+    # `entry` is the raw record from meals.json, or nil. A manual override wins over it, and
+    # takes effect here immediately rather than on meal_report.py's next run.
     def build_meal(date, date_str, time_str, entry, with_events:)
       override = OverrideRepository.for_slot(date_str, time_str)
       effective = override || entry
@@ -61,10 +52,8 @@ class MealRepository
         bowl: top && top[:bowl],
         mismatch: top ? top[:mismatch] : false,
         event_count: entry ? (entry["events"] || []).size : 0,
-        # Every cat that actually ate this meal, one entry per (cat, bowl) — see
-        # meal_report.py's diner aggregation. Needed to tell "both cats ate" apart from "one
-        # cat ate twice" (the top-level cat/bowl/mismatch above only carries the top diner),
-        # which the app's per-cat cards and "esta semana" grid both depend on.
+        # Every cat that ate, one entry per (cat, bowl). cat/bowl/mismatch above are just the
+        # top diner; this is what tells "both cats ate" apart from "one cat ate twice".
         diners: diners,
         manual_override: !!override,
         override_note: override && override["note"]
@@ -78,15 +67,12 @@ class MealRepository
       meal
     end
 
-    # "eaten" when the script recorded activity at the bowl (or a manual override says so);
-    # "pending" when the meal time hasn't arrived yet and there's simply nothing to report;
-    # "missed" when meal_report.py actually checked Frigate's events for this window and found
-    # nothing (a real negative), or a manual override confirms nobody ate; "unknown" when the
-    # meal time has passed but we don't even have an entry for it — the script hasn't gotten to
-    # it yet (cron lag, up to ~15min) or never ran for that slot at all (crashed, wasn't
-    # installed yet, day predates the history). Distinguishing "missed" from "unknown" matters
-    # so the app never claims "ninguém apareceu" when it actually just has no data — see
-    # README > "Estados da app". `entry` here is really "effective entry" — see #build_meal.
+    # - "eaten": a cat was seen at the bowl, or an override says so
+    # - "pending": the meal time hasn't arrived yet
+    # - "missed": meal_report.py watched the window and nobody came, or an override says so
+    # - "unknown": the time has passed but there's no record — the cron hasn't caught up yet,
+    #   or the camera wasn't running. The app must not claim "nobody showed up" here.
+    # See README > "Meal states".
     def status_for(date_str, time_str, entry)
       return "eaten" if entry && entry["ate"]
 
@@ -97,8 +83,7 @@ class MealRepository
       "unknown"
     end
 
-    # Guarantees status == "eaten" implies diners.size >= 1 (never an empty array for a meal
-    # that happened), so the frontend can derive "one"/"both" without a degenerate case.
+    # Guarantees a non-empty array whenever status == "eaten".
     def diners_for(entry)
       return [] unless entry && entry["ate"]
 
@@ -106,9 +91,8 @@ class MealRepository
       if raw.is_a?(Array) && raw.any?
         raw.map { |d| { cat: d["cat"], bowl: d["bowl"], mismatch: !!d["mismatch"] } }
       else
-        # Older records (written before diners existed) or meal_report.py's fallback path
-        # (no event had both cat AND zone confidently identified) only carry the top-level
-        # cat/bowl/mismatch — synthesize a single diner from those instead of losing the meal.
+        # meal_report.py's fallback path (no event had both a cat and a zone identified) only
+        # sets the top-level cat/bowl — synthesize a single diner from those.
         [ { cat: entry["cat"], bowl: entry["bowl"], mismatch: !!entry["mismatch"] } ]
       end
     end
@@ -126,30 +110,6 @@ class MealRepository
         snapshot_url: id && "/media/frigate/api/events/#{id}/snapshot.jpg",
         clip_url: id && "/media/frigate/api/events/#{id}/clip.mp4"
       }
-    end
-
-    # Memoized until the file's mtime changes, so a request every few seconds from the app
-    # doesn't reparse the JSON each time — meal_report.py only rewrites it every 15 minutes.
-    def load_history
-      mtime = current_mtime
-      return @cache if defined?(@cache) && @mtime == mtime
-
-      @mtime = mtime
-      @cache = read_history
-    end
-
-    def current_mtime
-      File.exist?(HISTORY_PATH) ? File.mtime(HISTORY_PATH) : nil
-    end
-
-    def read_history
-      return {} unless File.exist?(HISTORY_PATH)
-
-      JSON.parse(File.read(HISTORY_PATH))
-    rescue JSON::ParserError
-      # Tolerates a read racing a write. Shouldn't happen once meal_report.py writes
-      # atomically (tmp file + rename), but better an empty result than a 500.
-      {}
     end
   end
 end

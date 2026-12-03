@@ -1,0 +1,5 @@
+pt:
+  push:
+    missed_meal:
+      title: "Refeição em falta"
+      body: "Ninguém apareceu para a refeição das %{time} (%{date})."

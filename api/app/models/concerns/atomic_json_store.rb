@@ -1,52 +1,67 @@
-# Shared write helper for the small JSON files Rails owns (schedule, manual overrides, push
-# subscriptions — see docker-compose.yml's api.volumes comment). Each of those files has
-# exactly one writer (Rails), so there's no cross-process race to solve — the only thing that
-# needs guarding against is two Rails requests (e.g. two people editing the
-# schedule at the same time) interleaving their read-modify-write.
-#
-# Mirrors save_history()'s tmp-file + atomic-rename pattern in scripts/meal_report.py, plus a
-# flock-based mutex (a real concern here, unlike meal_report.py's one-process-at-a-time cron):
-# Puma runs multiple threads (see config/puma.rb), so two requests can genuinely land at once.
+# Read/write helpers for the small JSON files that hold all of this app's state (there's no
+# database). Writes go through a temp file + rename, so readers only ever see the old or the
+# new content, and read-modify-write cycles hold an exclusive flock on a sibling `.lock` file
+# so two concurrent requests (Puma is multi-threaded) can't interleave.
 module AtomicJsonStore
-  # Reads path as JSON, or `default` if the file doesn't exist yet / fails to parse (tolerates
-  # a read racing a write elsewhere — see MealRepository#read_history for the same rationale).
-  def self.read(path, default:)
-    return default unless File.exist?(path)
+  class CorruptFile < StandardError; end
 
-    JSON.parse(File.read(path))
-  rescue JSON::ParserError
+  @cache = {}
+  @cache_lock = Mutex.new
+
+  # Parsed content of `path`, or `default` if it doesn't exist. Memoized until the file's
+  # mtime changes, so frequent API requests don't reparse it every time.
+  def self.read(path, default:)
+    mtime = File.exist?(path) ? File.mtime(path) : nil
+    return default unless mtime
+
+    cached = @cache_lock.synchronize { @cache[path] }
+    return cached[:data] if cached && cached[:mtime] == mtime
+
+    data = JSON.parse(File.read(path))
+    @cache_lock.synchronize { @cache[path] = { mtime: mtime, data: data } }
+    data
+  rescue JSON::ParserError => e
+    Rails.logger.error("#{path} is not valid JSON: #{e.message}")
     default
   end
 
-  # Writes `data` to `path`, holding an exclusive lock on a sibling `.lock` file for the
-  # duration so concurrent writers serialize instead of interleaving, then writes to a temp
-  # file and renames it into place — renames are atomic on the same filesystem, so a reader
-  # never sees partial JSON, only the old or the new content.
+  def self.mtime(path)
+    File.exist?(path) ? File.mtime(path) : nil
+  end
+
+  # Replaces the whole file with `data`.
   def self.write(path, data)
-    FileUtils.mkdir_p(File.dirname(path))
-
-    File.open("#{path}.lock", File::CREAT | File::RDWR, 0o644) do |lock|
-      lock.flock(File::LOCK_EX)
-      tmp_path = "#{path}.tmp.#{Process.pid}"
-      File.write(tmp_path, JSON.pretty_generate(data))
-      File.rename(tmp_path, path)
-    end
+    with_lock(path) { replace(path, data) }
   end
 
-  # Runs the block while holding the same exclusive lock `write` uses, for callers that need
-  # to read-modify-write atomically (read the current file, change it, save it) rather than
-  # just overwrite wholesale. Yields the current parsed content (or `default`).
+  # Yields the current content (or `default`) and saves whatever the block returns, all under
+  # the lock. Raises CorruptFile rather than silently starting over from `default`, which
+  # would wipe every existing entry.
   def self.update(path, default:)
-    FileUtils.mkdir_p(File.dirname(path))
-
-    File.open("#{path}.lock", File::CREAT | File::RDWR, 0o644) do |lock|
-      lock.flock(File::LOCK_EX)
-      current = File.exist?(path) ? (JSON.parse(File.read(path)) rescue default) : default
-      updated = yield(current)
-      tmp_path = "#{path}.tmp.#{Process.pid}"
-      File.write(tmp_path, JSON.pretty_generate(updated))
-      File.rename(tmp_path, path)
-      updated
+    with_lock(path) do
+      current =
+        begin
+          File.exist?(path) ? JSON.parse(File.read(path)) : default
+        rescue JSON::ParserError => e
+          raise CorruptFile, "#{path} is not valid JSON (#{e.message}); fix or remove it"
+        end
+      yield(current).tap { |updated| replace(path, updated) }
     end
   end
+
+  def self.with_lock(path)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.open("#{path}.lock", File::CREAT | File::RDWR, 0o644) do |lock|
+      lock.flock(File::LOCK_EX)
+      yield
+    end
+  end
+  private_class_method :with_lock
+
+  def self.replace(path, data)
+    tmp_path = "#{path}.tmp.#{Process.pid}.#{Thread.current.object_id}"
+    File.write(tmp_path, JSON.pretty_generate(data))
+    File.rename(tmp_path, path)
+  end
+  private_class_method :replace
 end

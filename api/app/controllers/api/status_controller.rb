@@ -1,19 +1,16 @@
 require "net/http"
 
 class Api::StatusController < ApplicationController
-  # Reachable from inside the compose network by service name — this is the internal,
-  # unauthenticated port (see docker-compose.yml / README > "Security notes"), never the
-  # host-facing 8971.
+  # Frigate's internal port, reachable only inside the compose network.
   FRIGATE_URL = ENV.fetch("FRIGATE_URL", "http://frigate:5000")
 
-  # GET /api/status
-  # Lets the app show "data out of date" / "camera unreachable" instead of a silently
-  # empty screen when something upstream is stale or down.
+  # GET /api/status — lets the app warn about stale data or an unreachable camera instead of
+  # silently showing an empty screen.
   def show
     render json: {
       meals_updated_at: MealRepository.last_updated_at&.iso8601,
       frigate_reachable: frigate_reachable?,
-      checked_at: Time.now.iso8601,
+      checked_at: Time.now.iso8601
     }
   end
 

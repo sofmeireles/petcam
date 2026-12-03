@@ -1,8 +1,4 @@
 Rails.application.routes.draw do
-  # Define your application routes per the DSL in https://guides.rubyonrails.org/routing.html
-
-  # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
-  # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check
 
   namespace :api do
@@ -20,8 +16,7 @@ Rails.application.routes.draw do
     post "push/subscribe", to: "push_subscriptions#subscribe"
     delete "push/subscribe", to: "push_subscriptions#unsubscribe"
 
-    # Container-to-container only, called by scripts/meal_report.py — never reachable over the
-    # tailnet, see web/nginx.conf's explicit deny for this prefix.
+    # Called by scripts/meal_report.py only; web/nginx.conf refuses this prefix.
     namespace :internal do
       post "missed_meal", to: "notifications#missed_meal"
     end

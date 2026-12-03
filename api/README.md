@@ -1,24 +1,22 @@
-# README
+# petcam API
 
-This README would normally document whatever steps are necessary to get the
-application up and running.
+Rails 8 API-only app with no database: all state lives in small JSON files under `/data`
+(see `app/models/`). It serves meal history to the PWA, stores the feeding schedule, manual
+corrections and push subscriptions, and sends missed-meal push notifications.
 
-Things you may want to cover:
+See the [root README](../README.md) for the architecture and deployment.
 
-* Ruby version
+## Development
 
-* System dependencies
+Requires the Ruby version in `.ruby-version`.
 
-* Configuration
+```bash
+bundle install
+bin/rails test
+bin/rubocop
+bin/brakeman
+```
 
-* Database creation
-
-* Database initialization
-
-* How to run the test suite
-
-* Services (job queues, cache servers, search engines, etc.)
-
-* Deployment instructions
-
-* ...
+The JSON file locations come from environment variables (`MEAL_HISTORY_JSON`,
+`SCHEDULE_JSON`, `OVERRIDES_JSON`, `PUSH_SUBSCRIPTIONS_JSON`); `docker-compose.yml` sets them
+for production, and the tests point them at a temp directory.

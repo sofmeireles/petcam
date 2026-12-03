@@ -1,58 +1,51 @@
-# PushSubscriptionRepository — browser Web Push subscriptions (one per browser+device
-# install), as a small Rails-owned JSON file at data/push_subscriptions.json (see
-# docker-compose.yml). Keyed by the subscription's own `endpoint` (unique per install), so
-# every phone gets an independent entry — no user/account
-# concept needed, consistent with this app having no auth (see api/app/models/README-ish
-# comments elsewhere) — every subscriber gets every missed-meal push.
-#
-# Written by Api::PushSubscriptionsController (subscribe/unsubscribe, called from the PWA) and
-# read by Api::Internal::NotificationsController (which sends the actual push — see there for
-# why Rails does the sending and not scripts/meal_report.py).
+# Web Push subscriptions, one per browser install, stored in PUSH_SUBSCRIPTIONS_JSON and keyed
+# by endpoint. There are no user accounts: every subscriber gets every missed-meal push.
 class PushSubscriptionRepository
   PUSH_PATH = ENV.fetch("PUSH_SUBSCRIPTIONS_JSON", "/data/push_subscriptions.json")
 
+  # Rails POSTs to a subscription's endpoint from inside the compose network, so only accept
+  # real browser push services. Otherwise anyone who can reach the app could point it at an
+  # internal service (e.g. Frigate's unauthenticated API).
+  PUSH_SERVICE_HOSTS = [
+    /\Afcm\.googleapis\.com\z/,
+    /\Aupdates\.push\.services\.mozilla\.com\z/,
+    /\A(?:[\w-]+\.)*push\.apple\.com\z/,
+    /\A(?:[\w-]+\.)*notify\.windows\.com\z/
+  ].freeze
+
+  LOCALES = %w[en pt].freeze
+
   class << self
     def all
-      load_subscriptions.values
+      AtomicJsonStore.read(PUSH_PATH, default: {}).values
     end
 
-    # `subscription` is the raw object from the browser's `PushSubscription#toJSON()` —
-    # `{"endpoint" => ..., "keys" => {"p256dh" => ..., "auth" => ...}}`. Upserting by endpoint
-    # means re-subscribing (e.g. after the browser rotates the subscription) just replaces the
-    # old entry rather than accumulating dead ones.
+    # `subscription` is the browser's `PushSubscription#toJSON()` plus the app's `locale`.
+    # Returns false if it's malformed or not a known push service.
     def upsert(subscription)
-      endpoint = subscription["endpoint"] || subscription[:endpoint]
-      keys = subscription["keys"] || subscription[:keys]
-      return false if endpoint.blank? || keys.blank?
+      endpoint, keys, locale = subscription.values_at("endpoint", "keys", "locale")
+      return false unless valid_endpoint?(endpoint) && keys.is_a?(Hash) && keys["p256dh"].present? && keys["auth"].present?
 
-      entry = { "endpoint" => endpoint, "keys" => keys, "created_at" => Time.now.iso8601 }
+      entry = {
+        "endpoint" => endpoint,
+        "keys" => keys.slice("p256dh", "auth"),
+        "locale" => LOCALES.include?(locale) ? locale : LOCALES.first,
+        "created_at" => Time.now.iso8601
+      }
       AtomicJsonStore.update(PUSH_PATH, default: {}) { |current| current.merge(endpoint => entry) }
-      @mtime = nil
       true
     end
 
-    # Called both when the PWA explicitly unsubscribes and when a push send comes back
-    # expired/invalid (see Api::Internal::NotificationsController) — self-cleaning, no manual
-    # maintenance needed for stale subscriptions.
     def remove(endpoint)
       AtomicJsonStore.update(PUSH_PATH, default: {}) { |current| current.except(endpoint) }
-      @mtime = nil
       nil
     end
 
-    private
-
-    # Memoized until the file's mtime changes — same pattern as MealRepository#load_history.
-    def load_subscriptions
-      mtime = current_mtime
-      return @cache if defined?(@cache) && @mtime == mtime
-
-      @mtime = mtime
-      @cache = AtomicJsonStore.read(PUSH_PATH, default: {})
-    end
-
-    def current_mtime
-      File.exist?(PUSH_PATH) ? File.mtime(PUSH_PATH) : nil
+    def valid_endpoint?(endpoint)
+      uri = URI.parse(endpoint.to_s)
+      uri.is_a?(URI::HTTPS) && uri.port == 443 && PUSH_SERVICE_HOSTS.any? { |re| re.match?(uri.host.to_s) }
+    rescue URI::InvalidURIError
+      false
     end
   end
 end
