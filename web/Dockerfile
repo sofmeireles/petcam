@@ -1,7 +1,7 @@
 # Multi-stage: Node only builds the static bundle, the runtime image is just nginx serving
 # it — plus proxying /api and /media/frigate (see nginx.conf).
 
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
