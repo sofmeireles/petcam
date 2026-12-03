@@ -592,6 +592,8 @@ def main():
 
     results = []
     for center, start, end in slots_to_check(day, schedule, include_late_previous_day=not args.day):
+        if start > now:
+            continue  # hasn't started yet
         analyzed = analyze_slot(center, start, end, overrides, heartbeats)
         if analyzed is None:
             continue
