@@ -38,8 +38,9 @@ cameras:
 
     detect:
       enabled: true
+      # Keep the stream's aspect ratio (16:9 here), or detection runs on a stretched image.
       width: 640
-      height: 480
+      height: 360
       fps: 5 # eating cats don't move fast
 
     objects:
@@ -51,7 +52,7 @@ cameras:
           # lower than Frigate's defaults so it still gets detected. The zones' loitering_time
           # is what filters out shadows and quick pass-throughs.
           threshold: 0.5
-          min_area: 2000 # pixels of the 640x480 detect frame
+          min_area: 1500 # pixels of the 640x360 detect frame
           min_score: 0.3
 
     # Placeholder zones (left/right halves of the frame) — redraw them over your bowls with

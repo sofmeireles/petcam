@@ -19,15 +19,31 @@ The cat identification is deliberately simple: it assumes **two cats that look d
 (one dark, one light/orange) and that each is trained to eat from its own bowl. The
 interesting case it catches is when one eats from the other's bowl.
 
+## The app
+
+<!-- Screenshots go here. -->
+
+- **Today**: each of today's meals (who ate, from which bowl, or how overdue a missed meal
+  is) and a week-at-a-glance grid.
+- **History**: every day's meals, with a date picker to jump back.
+- **Meal detail**: per cat, the photos and clips of the meal (while Frigate still has them),
+  every event the camera picked up in that window, and a form to correct the verdict by
+  hand when the camera got it wrong.
+- **Live**: the camera's live video, optionally with the bowl zones and detections drawn
+  on, and a shortcut to the camera maker's app.
+- **Settings**: meal times (permanent, or just for some dates), missed-meal notifications,
+  and the language.
+
 ## Architecture
 
 ```
-Camera (RTSP) ──▶ Frigate ──▶ storage/ (clips + snapshots)
-                     │
-                     │ internal API (port 5000, compose network only)
-                     ▼
+Camera (RTSP) ──▶ go2rtc ──▶ Frigate ──▶ storage/ (clips + snapshots)
+                  (inside the Frigate container; also serves the live view)
+                                 │
+                                 │ internal API (port 5000, compose network only)
+                                 ▼
      scripts/meal_report.py  (cron, every 15 min, inside the Frigate container)
-       │  reads data/schedule.json + data/overrides.json
+       │  reads config/petcam.yml, data/schedule.json, data/overrides.json
        │  writes data/meals.json
        └─▶ POST api/internal/missed_meal ──▶ Web Push to subscribed phones
 
@@ -41,7 +57,9 @@ phone (Tailscale) ──HTTPS──▶ tailscale serve ──▶ 127.0.0.1:8080
                                                                       the live video stream only
 ```
 
-All state is a handful of JSON files in `data/` — there is no database:
+Settings live in `config/petcam.yml` (see [Customizing](#customizing)), read by the meal
+report and the API, which passes them on to the app. All state is a handful of JSON files in
+`data/` — there is no database:
 
 | File | Written by | Contents |
 | --- | --- | --- |
@@ -175,8 +193,8 @@ is off by default and needs its own account, separate from your TP-Link cloud lo
 The Android app **IP Webcam** works as a stand-in camera. Pick a modest resolution
 (640x480), keep the screen on and disable battery optimization for the app, tap
 **Start server**, then put the URL the app shows in the `go2rtc` streams of
-`config/config.yml` (see the comment there). A phone has no infrared, so this only tests the pipeline, not the night-time
-thresholds.
+`config/config.yml` (see the comment there). A phone has no infrared, so this only tests the
+pipeline, not the night-time thresholds.
 
 ## Calibration
 
@@ -193,6 +211,8 @@ either moves.
    toward that area, not just around the rim.
 2. Keep the names `left_bowl` and `right_bowl`; the meal report depends on them.
 3. Save (Frigate writes the coordinates into `config.yml`) and restart Frigate if asked.
+4. Check them from the app: **Live** → *show bowl zones and detections* draws the zones and
+   any cat Frigate is tracking over the camera image.
 
 ### Calibrating color detection
 
@@ -278,7 +298,7 @@ This is built for a single household and assumes everyone on your tailnet is tru
 | --- | --- |
 | `api/` | `bin/rails test`, `bin/rubocop`, `bin/brakeman` (see [api/README.md](api/README.md)) |
 | `web/` | `npm run dev`, `npm test`, `npm run lint` (see [web/README.md](web/README.md)) |
-| `scripts/` | `python -m unittest discover -s scripts/tests` (needs `opencv-python-headless` and `numpy`) |
+| `scripts/` | `python -m unittest discover -s scripts/tests` (needs `opencv-python-headless`, `numpy` and `pyyaml`) |
 
 CI runs all of these on every push and pull request.
 
@@ -293,8 +313,16 @@ CI runs all of these on every push and pull request.
 - **Cats consistently mixed up**: see [Calibrating color detection](#calibrating-color-detection).
 - **Every meal shows "no data"**: check the cron job is running (`data/meals.log`) and that
   Frigate reports the camera streaming (`camera_fps` in Frigate's System page).
-- **High CPU**: confirm `detect.fps: 5` and the 640x480 detect resolution; on Linux, check
-  ffmpeg is using VAAPI.
+- **Many meals with an "unidentified bowl"**: the cats are eating outside the zones — the
+  camera or the feeder probably moved. Check with the zones overlay on the Live page and
+  redraw them (see [Calibrating the zones](#calibrating-the-zones)).
+- **The app says it can't reach the server**: the API isn't running or `config/petcam.yml`
+  is invalid — `docker compose logs api` says what's wrong with it.
+- **Live view shows still frames instead of video**: the browser can't play the stream, or
+  go2rtc can't reach the camera. Check `docker compose logs frigate` for go2rtc errors.
+- **High CPU**: confirm `detect.fps: 5` and a low detect resolution (`detect.width`/`height`
+  in `config.yml`, matching the stream's aspect ratio); on Linux, check ffmpeg is using
+  VAAPI.
 
 ## Ideas
 
