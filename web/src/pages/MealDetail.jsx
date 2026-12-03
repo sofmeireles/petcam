@@ -5,12 +5,13 @@ import { catByApiValue } from "../cats";
 import Lightbox from "../components/Lightbox";
 import Snapshot from "../components/Snapshot";
 import { getMealsForDate, saveOverride, deleteOverride } from "../api";
+import { useConfig } from "../config";
 import { useT } from "../i18n";
 import { BOWLS, catSubtitle, formatDate, plateLabel } from "../labels";
 import { badgeText, catRows } from "../mealState";
 import useMinuteTick from "../useMinuteTick";
 
-// catRows(meal) already gives one row per known cat (CATS order) with the currently-derived
+// catRows(meal, cats) already gives one row per cat with the currently-derived
 // ate/bowl — the override form just needs a mutable copy of that to start from, so only what's
 // actually wrong needs changing before submitting the whole corrected set (see
 // api/app/models/override_repository.rb's docstring for why it's full-slot replace, not a
@@ -39,8 +40,8 @@ function downloadAll(urls) {
 
 // Caption for the all-events grid. Shows the zone even when it's missing: a real meal whose
 // zone never matched is invisible to the detected diners, however confident the cat guess.
-function eventAuditLabel(event, t) {
-  const cat = event.estimated_cat ? catByApiValue(event.estimated_cat) : null;
+function eventAuditLabel(event, cats, t) {
+  const cat = event.estimated_cat ? catByApiValue(cats, event.estimated_cat) : null;
   const catPart = cat
     ? t("detail.eventCat", { name: cat.name, confidence: Math.round((event.confidence || 0) * 100) })
     : t("detail.eventUnidentified");
@@ -52,6 +53,7 @@ export default function MealDetail() {
   const { date, time } = useParams();
   const navigate = useNavigate();
   const { t, locale } = useT();
+  const config = useConfig();
   // Tagged with the date it was fetched for, so a route change to another date shows "loading"
   // straight away (derived below) instead of resetting state from inside the effect.
   const [loaded, setLoaded] = useState({ date: null, meals: null, error: null });
@@ -85,8 +87,8 @@ export default function MealDetail() {
   const meal = current.meals.find((m) => m.time === time);
   if (!meal) return <p className="error">{t("detail.notFound")}</p>;
 
-  const badge = badgeText(meal, t);
-  const cats = catRows(meal);
+  const badge = badgeText(meal, config.cats, t);
+  const cats = catRows(meal, config.cats);
   const unidentifiedEvents = (meal.events || []).filter((e) => !e.estimated_cat);
 
   function openLightbox(event, catName) {
@@ -246,7 +248,7 @@ export default function MealDetail() {
                 <button
                   type="button"
                   className="download-btn"
-                  style={{ background: `linear-gradient(135deg, oklch(64% 0.19 ${cat.hue}), oklch(52% 0.19 ${cat.hue}))` }}
+                  style={{ background: `linear-gradient(135deg, ${cat.color}, color-mix(in oklch, ${cat.color} 70%, black))` }}
                   onClick={() => downloadAll(catEvents.map((e) => e.snapshot_url))}
                 >
                   {t("detail.downloadPhotos", { name: cat.name })}
@@ -254,7 +256,7 @@ export default function MealDetail() {
               </>
             )}
             {showExpiredNote && (
-              <div className="expired-note">{t("detail.mediaExpired")}</div>
+              <div className="expired-note">{t("detail.mediaExpired", { days: config.media_retention_days })}</div>
             )}
           </div>
         );
@@ -292,12 +294,12 @@ export default function MealDetail() {
                 <button
                   type="button"
                   className="photo-thumb"
-                  onClick={() => openLightbox(event, catByApiValue(event.estimated_cat)?.name || "?")}
+                  onClick={() => openLightbox(event, catByApiValue(config.cats, event.estimated_cat)?.name || "?")}
                 >
-                  <Snapshot src={event.snapshot_url} alt={eventAuditLabel(event, t)} />
+                  <Snapshot src={event.snapshot_url} alt={eventAuditLabel(event, config.cats, t)} />
                   <span className="photo-thumb__play" />
                 </button>
-                <span className="event-audit-item__meta">{eventAuditLabel(event, t)}</span>
+                <span className="event-audit-item__meta">{eventAuditLabel(event, config.cats, t)}</span>
               </div>
             ))}
           </div>

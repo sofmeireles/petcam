@@ -1,0 +1,53 @@
+# petcam settings. To customize, copy this file to config/petcam.yml (git-ignored) and edit
+# the copy; while there's no petcam.yml, these defaults are used.
+#
+# Read by the meal report (on its next run), the API and, through the API, the app. After a
+# change, restart the API: `docker compose restart api`.
+
+# The cats sharing the feeder, in the order the app shows them.
+cats:
+  - name: Zuko
+    # How the meal report recognizes this cat. It can only tell a dark cat from a light or
+    # orange one, so this is "black" or "orange/white" — one cat of each.
+    classifier: black
+    # The Frigate zone (config.yml) of the bowl this cat is trained to eat from. Eating from
+    # the other one is flagged in the app. "left_bowl" or "right_bowl".
+    bowl: right_bowl
+    # Any CSS color: week grid, missed-meal marks, the photo download button.
+    color: "#2a2a2a"
+    # Optional CSS background for the round avatar (defaults to `color`).
+    avatar: "radial-gradient(circle at 32% 28%, #3c3c3c, #050505)"
+
+  - name: Mochi
+    classifier: orange/white
+    bowl: left_bowl
+    color: "oklch(68% 0.16 55)"
+    avatar: "linear-gradient(165deg, oklch(78% 0.15 55) 54%, #fdfaf1 54%)"
+
+camera:
+  # Width/height of the camera's stream, for the live view's frame.
+  aspect_ratio: 16/9
+  # Optional: a button on the live view that opens the camera maker's own app. Android only
+  # (an intent link: Chrome opens the Play Store if the app isn't installed). Remove both
+  # lines to hide the button.
+  app_name: Tapo
+  app_link: "intent://camera/ob#Intent;scheme=tapo;package=com.tplink.iot;end"
+
+# How many days Frigate keeps clips and snapshots. Must match the `record` and `snapshots`
+# retention in config.yml; older meals show their verdict without photos.
+media_retention_days: 7
+
+# Meal detection. See README > "Calibrating color detection" for how to tune these.
+meal_report:
+  # Minutes either side of a scheduled meal time that still count as that meal.
+  window_minutes: 45
+  # How much (seconds × confidence) a cat must be seen at a bowl to count as having eaten.
+  min_diner_weight: 1.5
+  # Color thresholds (OpenCV HSV: hue 0-179, saturation and value 0-255).
+  min_color_saturation: 40 # below this the image is treated as night-time infrared
+  saturation_percentile: 90
+  ir_brightness_threshold: 130 # infrared: brighter than this = the light cat
+  orange_hue_min: 5
+  orange_hue_max: 30
+  orange_sat_min: 60
+  black_max_v: 70

@@ -22,10 +22,11 @@ npm run lint    # oxlint
 npm test        # vitest unit tests
 ```
 
-## Cats
+## Settings
 
-The cat identities (name, colours, and the backend classifier value each maps to) live in
-`src/cats.js`. Change them there; the rest of the app reads from it.
+The cats (names, colors, bowls) and camera settings aren't in this code: they come from
+`config/petcam.yml` at the repo root, served by `GET /api/config` (see `src/config/`). The
+app keeps the last copy in localStorage so it starts offline.
 
 ## Translations
 

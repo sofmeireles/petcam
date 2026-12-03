@@ -4,9 +4,9 @@ import CatAvatar from "../components/CatAvatar";
 import GearButton from "../components/GearButton";
 import MealCard from "../components/MealCard";
 import PickerInput from "../components/PickerInput";
-import { CATS } from "../cats";
 import { getMeals } from "../api";
 import { groupByDate, isoDaysAgo, parseISODate, todayISO } from "../dates";
+import { useConfig } from "../config";
 import { useT } from "../i18n";
 import { formatDate } from "../labels";
 
@@ -14,6 +14,7 @@ const WINDOW_DAYS = 14;
 
 export default function History() {
   const { t, locale } = useT();
+  const { cats } = useConfig();
   const [daysBack, setDaysBack] = useState(WINDOW_DAYS);
   const [meals, setMeals] = useState(null);
   const [error, setError] = useState(null);
@@ -68,7 +69,7 @@ export default function History() {
       <header className="screen__header">
         <h1 className="screen__title screen__title--small">{t("history.title")}</h1>
         <div className="screen__cats">
-          {CATS.map((cat) => (
+          {cats.map((cat) => (
             <CatAvatar key={cat.id} cat={cat} size={34} />
           ))}
           <GearButton />

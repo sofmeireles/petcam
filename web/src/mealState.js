@@ -2,7 +2,6 @@
 // from a meal object as returned by the API (see api/app/models/meal_repository.rb#build_meal).
 // meal.diners is guaranteed non-empty whenever meal.status === "eaten" (see diners_for there).
 
-import { CATS } from "./cats";
 import { parseISODate, todayISO } from "./dates";
 
 export function mealState(meal) {
@@ -13,11 +12,11 @@ export function mealState(meal) {
   return distinctCats.size >= 2 ? "both" : "one";
 }
 
-// Always returns one row per known cat (CATS order), so the UI can render "hasn't eaten yet"
-// for whichever cat has no matching diner — same shape the design's per-cat cards expect.
-export function catRows(meal) {
+// Always returns one row per cat (`cats` order, see cats.js), so the UI can render "hasn't
+// eaten yet" for whichever cat has no matching diner.
+export function catRows(meal, cats) {
   const diners = meal.diners || [];
-  return CATS.map((cat) => {
+  return cats.map((cat) => {
     const diner = diners.find((d) => d.cat === cat.apiValue);
     return {
       ...cat,
@@ -47,11 +46,11 @@ const CHECKING_GRACE_MS = 20 * 60_000;
 
 // `now` is threaded through explicitly (rather than read here) so callers can drive it off
 // useMinuteTick and get a live-updating overdue duration without this function needing state.
-export function badgeText(meal, t, now = new Date()) {
+export function badgeText(meal, cats, t, now = new Date()) {
   const state = mealState(meal);
   if (state === "both") return t("meal.badge.both");
   if (state === "one") {
-    const diner = catRows(meal).find((c) => c.ate);
+    const diner = catRows(meal, cats).find((c) => c.ate);
     return diner ? t("meal.badge.one", { name: diner.name.toUpperCase() }) : "";
   }
   if (state === "missed") {

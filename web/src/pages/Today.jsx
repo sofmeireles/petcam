@@ -3,9 +3,9 @@ import CatAvatar from "../components/CatAvatar";
 import GearButton from "../components/GearButton";
 import MealCard from "../components/MealCard";
 import WeekOverview from "../components/WeekOverview";
-import { CATS } from "../cats";
 import { getMeals } from "../api";
 import { isoDaysAgo, todayISO } from "../dates";
+import { useConfig } from "../config";
 import { useT } from "../i18n";
 import { formatDate } from "../labels";
 
@@ -15,6 +15,7 @@ const REFRESH_MS = 5 * 60_000;
 
 export default function Today() {
   const { t, locale } = useT();
+  const { cats } = useConfig();
   const [today, setToday] = useState(() => todayISO());
   const [meals, setMeals] = useState(null);
   const [error, setError] = useState(null);
@@ -62,7 +63,7 @@ export default function Today() {
       <header className="screen__header">
         <h1 className="screen__title">{t("today.title")}</h1>
         <div className="screen__cats">
-          {CATS.map((cat) => (
+          {cats.map((cat) => (
             <CatAvatar key={cat.id} cat={cat} size={34} />
           ))}
           <GearButton />

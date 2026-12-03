@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-calibrate.py — helps pick the thresholds used in meal_report.py (MIN_COLOR_SATURATION,
-IR_BRIGHTNESS_THRESHOLD, etc.) from real "cat" events already recorded by Frigate.
+calibrate.py — helps pick the meal report's color thresholds (the meal_report section of
+config/petcam.yml) from real "cat" events already recorded by Frigate.
 
 Runs inside the container:
 
@@ -113,9 +113,10 @@ def main():
         print(f"\nCrops saved to: {args.save}")
 
     print(
-        "\nTip: if many night events aren't flagged [IR] when they should be, lower "
-        "MIN_COLOR_SATURATION in meal_report.py. If IR-mode verdicts consistently swap the two "
-        "cats, adjust IR_BRIGHTNESS_THRESHOLD to sit between each cat's typical average brightness."
+        "\nTip (thresholds live in config/petcam.yml, meal_report section): if many night "
+        "events aren't flagged [IR] when they should be, lower min_color_saturation. If IR-mode "
+        "verdicts consistently swap the two cats, set ir_brightness_threshold between each "
+        "cat's typical average brightness."
     )
 
 

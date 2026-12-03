@@ -6,6 +6,8 @@ export default {
   "nav.live": "AO VIVO",
 
   "common.loading": "A carregar…",
+  "common.retry": "Tentar de novo",
+  "config.error": "Não consigo falar com o servidor do petcam.",
   "common.back": "Voltar",
   "common.saving": "a guardar…",
   "common.notePlaceholder": "nota (opcional)",
@@ -26,7 +28,7 @@ export default {
   "live.unavailable": "A câmara não está disponível agora.",
   "live.reconnecting": "a religar…",
   "live.overlay": "mostrar zonas dos pratos e deteções",
-  "live.openCameraApp": "Abrir na app Tapo ↗",
+  "live.openCameraApp": "Abrir na app {app} ↗",
 
   "today.error": "Não consegui carregar as refeições de hoje.",
 
@@ -69,7 +71,7 @@ export default {
   "detail.saveOverride": "guardar correção",
   "detail.cancel": "cancelar",
   "detail.downloadPhotos": "↓ Descarregar fotos do {name}",
-  "detail.mediaExpired": "Vídeo já não disponível — gravações guardadas só 7 dias.",
+  "detail.mediaExpired": "Vídeo já não disponível — gravações guardadas só {days} dias.",
   "detail.unidentifiedPhotos": "fotos sem gato identificado",
   "detail.allEvents": "todos os eventos desta janela ({count}) · para conferir a olho se a deteção falhou",
   "detail.eventCat": "{name} ({confidence}%)",

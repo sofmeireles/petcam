@@ -20,7 +20,7 @@ export default function CatAvatar({ cat, size = 32, dimmed = false }) {
       style={{
         width: size,
         height: size,
-        background: cat.furGradient,
+        background: cat.avatar,
         opacity: dimmed ? 0.45 : 1,
       }}
     >

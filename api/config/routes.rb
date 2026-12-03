@@ -3,6 +3,7 @@ Rails.application.routes.draw do
 
   namespace :api do
     get "status", to: "status#show"
+    get "config", to: "config#show"
     get "meals", to: "meals#index"
     get "meals/:date", to: "meals#show"
 

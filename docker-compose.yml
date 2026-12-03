@@ -52,7 +52,9 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro # meal times are local time
       - ./data:/data
+      - ./config:/config:ro # for petcam.yml (falls back to petcam.example.yml)
     environment:
+      PETCAM_CONFIG_DIR: /config
       FRIGATE_URL: http://frigate:5000
       MEAL_HISTORY_JSON: /data/meals.json
       SCHEDULE_JSON: /data/schedule.json

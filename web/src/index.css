@@ -939,6 +939,16 @@ button {
   border-bottom-color: var(--accent);
 }
 
+/* --- config load failure --- */
+
+.config-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 80px var(--pad-screen);
+}
+
 /* --- live view --- */
 
 .live {
@@ -948,12 +958,13 @@ button {
   gap: 8px;
 }
 
-/* Fixed to the camera's aspect ratio so switching between video and frames doesn't jump.
-   Frigate's frames come at the detect resolution (config.yml), which may not match the
-   stream's aspect — fill stretches them back. Change this for a non-16:9 camera. */
+/* Fixed to the camera's aspect ratio (petcam.yml > camera.aspect_ratio, set as
+   --live-aspect by Live.jsx) so switching between video and frames doesn't jump. Frigate's
+   frames come at the detect resolution, which may not match the stream's aspect — fill
+   stretches them back. */
 .live__frame {
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--live-aspect, 16 / 9);
   object-fit: fill;
   border-radius: var(--radius-card);
   box-shadow: var(--card-shadow);

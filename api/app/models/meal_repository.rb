@@ -6,9 +6,6 @@
 class MealRepository
   HISTORY_PATH = ENV.fetch("MEAL_HISTORY_JSON", "/data/meals.json")
 
-  # Must match the record/snapshots retention in config/config.yml.
-  MEDIA_RETENTION_DAYS = 7
-
   class << self
     # Summary (no per-event detail) for every meal slot between from_date and to_date,
     # inclusive, oldest first.
@@ -70,7 +67,7 @@ class MealRepository
       }
 
       if with_events
-        meal[:media_expired] = date < (Date.today - MEDIA_RETENTION_DAYS)
+        meal[:media_expired] = date < (Date.today - PetcamConfig.media_retention_days)
         meal[:events] = ((entry && entry["events"]) || []).map { |event| build_event(event) }
       end
 

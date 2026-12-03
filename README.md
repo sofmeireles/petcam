@@ -65,7 +65,8 @@ For each scheduled meal the app shows one of:
 - **unknown**: the time has passed but there's no record — the report hasn't run yet, or the
   camera wasn't running. The app never claims "nobody showed up" in this case.
 
-A meal's window is 45 minutes either side of its scheduled time (`WINDOW_MINUTES`).
+A meal's window is 45 minutes either side of its scheduled time (`window_minutes` in
+`config/petcam.yml`).
 
 ## Getting started
 
@@ -77,6 +78,8 @@ always-on laptop running Ubuntu); macOS works for development (e.g. with
 cp .env.example .env
 cp config/config.example.yml config/config.yml
 # edit config/config.yml: the camera's IP (see "Cameras" below)
+cp config/petcam.example.yml config/petcam.yml
+# edit config/petcam.yml: your cats (see "Customizing" below)
 docker compose up -d --build
 docker compose logs -f frigate
 ```
@@ -193,8 +196,8 @@ either moves.
 
 ### Calibrating color detection
 
-The thresholds at the top of `scripts/meal_report.py` (`MIN_COLOR_SATURATION`,
-`IR_BRIGHTNESS_THRESHOLD`, the `ORANGE_*` range…) need tuning to your cats and camera.
+The thresholds in the `meal_report` section of `config/petcam.yml` (`min_color_saturation`,
+`ir_brightness_threshold`, the `orange_*` range…) need tuning to your cats and camera.
 
 1. Let Frigate collect some real cat events, day and night.
 2. Run:
@@ -204,27 +207,38 @@ The thresholds at the top of `scripts/meal_report.py` (`MIN_COLOR_SATURATION`,
    It prints, per event, the saturation signal, average brightness, % orange pixels and the
    current verdict, and saves the crops to `data/calibration/`.
 3. Compare the crops with the numbers:
-   - Night events (`[IR]`) swap the cats → move `IR_BRIGHTNESS_THRESHOLD` between the two
+   - Night events (`[IR]`) swap the cats → move `ir_brightness_threshold` between the two
      cats' typical brightness.
-   - Events wrongly flagged (or not flagged) as IR → adjust `MIN_COLOR_SATURATION`.
-   - The light cat isn't recognized in daylight → widen `ORANGE_HUE_MIN`/`ORANGE_HUE_MAX` or
-     lower `ORANGE_SAT_MIN`.
+   - Events wrongly flagged (or not flagged) as IR → adjust `min_color_saturation`.
+   - The light cat isn't recognized in daylight → widen `orange_hue_min`/`orange_hue_max` or
+     lower `orange_sat_min`.
    - Real short meals are dropped, or pass-throughs count as meals → adjust
-     `MIN_DINER_WEIGHT`.
+     `min_diner_weight`.
 
 ## Customizing
 
-- **Cat names and colors** in the app: `web/src/cats.js`.
-- **Which cat belongs to which bowl**: `EXPECTED_CAT` in `scripts/meal_report.py`, mirrored
-  in `api/app/models/cat_constants.rb` and `web/src/cats.js`. The classifier's two labels are
-  `"black"` and `"orange/white"`.
+Everything specific to your household is in **`config/petcam.yml`** (copy it from
+[`config/petcam.example.yml`](config/petcam.example.yml), which documents every option and
+is used as long as there's no `petcam.yml`):
+
+- **Cats**: names, colors, avatars, and which bowl each is trained to eat from.
+- **Camera**: the stream's aspect ratio, and an optional button that opens the camera maker's
+  app from the live view (set up for Tapo).
+- **Media retention**: how many days Frigate keeps clips (must match `config.yml`).
+- **Meal detection**: the meal window and the color-classifier thresholds (see
+  [Calibrating color detection](#calibrating-color-detection)).
+
+The meal report reads it on every run; restart the API after editing it
+(`docker compose restart api`) and reopen the app.
+
+Also configurable:
+
 - **Meal times**: from the app's Settings page (defaults: 07:00 and 16:00).
 - **App language**: English and Portuguese, following the phone's language or chosen in
   Settings. Translations are in `web/src/i18n/`; notification texts in
   `api/config/locales/`.
-- **Retention**: clips and snapshots are kept 7 days (`record`/`snapshots` in
-  `config.yml`; `MEDIA_RETENTION_DAYS` in `api/app/models/meal_repository.rb` must match).
-  The meal history itself is kept forever; older meals show their verdict without media.
+- **Retention in Frigate**: `record`/`snapshots` in `config.yml`. The meal history itself is
+  kept forever; older meals show their verdict without media.
 
 ## Security
 

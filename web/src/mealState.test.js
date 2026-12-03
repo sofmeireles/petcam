@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { toCats } from "./cats";
 import { makeT } from "./i18n/translate";
 import { badgeText, catRows, fmtOverdue, mealState } from "./mealState";
 
+const cats = toCats([
+  { name: "Zuko", classifier: "black", bowl: "right_bowl", color: "#222" },
+  { name: "Mochi", classifier: "orange/white", bowl: "left_bowl", color: "orange" },
+]);
 const t = makeT("en");
 const pt = makeT("pt");
 
@@ -23,15 +28,15 @@ describe("mealState", () => {
 });
 
 describe("catRows", () => {
-  it("returns one row per known cat, in CATS order", () => {
-    const rows = catRows(meal({ diners: [{ cat: "orange/white", bowl: "left_bowl", mismatch: true }] }));
-    expect(rows.map((r) => r.id)).toEqual(["zuko", "mochi"]);
+  it("returns one row per cat, in config order", () => {
+    const rows = catRows(meal({ diners: [{ cat: "orange/white", bowl: "left_bowl", mismatch: true }] }), cats);
+    expect(rows.map((r) => r.name)).toEqual(["Zuko", "Mochi"]);
     expect(rows[0]).toMatchObject({ ate: false, bowl: null, mismatch: false });
     expect(rows[1]).toMatchObject({ ate: true, bowl: "left_bowl", mismatch: true });
   });
 
   it("handles missing diners", () => {
-    expect(catRows(meal({ diners: undefined })).every((r) => !r.ate)).toBe(true);
+    expect(catRows(meal({ diners: undefined }), cats).every((r) => !r.ate)).toBe(true);
   });
 });
 
@@ -40,27 +45,27 @@ describe("badgeText", () => {
 
   it("both / one, per locale", () => {
     const both = meal({ diners: [{ cat: "black" }, { cat: "orange/white" }] });
-    expect(badgeText(both, t, now)).toBe("BOTH ATE!");
-    expect(badgeText(both, pt, now)).toBe("OS DOIS COMERAM!");
+    expect(badgeText(both, cats, t, now)).toBe("BOTH ATE!");
+    expect(badgeText(both, cats, pt, now)).toBe("OS DOIS COMERAM!");
     const one = meal({ diners: [{ cat: "orange/white" }] });
-    expect(badgeText(one, t, now)).toBe("ONLY MOCHI ATE");
-    expect(badgeText(one, pt, now)).toBe("SÓ O MOCHI COMEU");
+    expect(badgeText(one, cats, t, now)).toBe("ONLY MOCHI ATE");
+    expect(badgeText(one, cats, pt, now)).toBe("SÓ O MOCHI COMEU");
   });
 
   it("missed today shows the overdue duration, earlier days just MISSED", () => {
-    expect(badgeText(meal({ status: "missed" }), t, now)).toBe("+1H30");
-    expect(badgeText(meal({ status: "missed", date: "2026-09-02" }), t, now)).toBe("MISSED");
+    expect(badgeText(meal({ status: "missed" }), cats, t, now)).toBe("+1H30");
+    expect(badgeText(meal({ status: "missed", date: "2026-09-02" }), cats, t, now)).toBe("MISSED");
   });
 
   it("unknown is CHECKING within the grace period, NO DATA after", () => {
     const unknown = meal({ status: "unknown" });
-    expect(badgeText(unknown, t, at("2026-09-03T08:19:00"))).toBe("CHECKING…");
-    expect(badgeText(unknown, t, at("2026-09-03T08:20:00"))).toBe("NO DATA");
-    expect(badgeText(unknown, pt, at("2026-09-03T08:05:00"))).toBe("A VERIFICAR…");
+    expect(badgeText(unknown, cats, t, at("2026-09-03T08:19:00"))).toBe("CHECKING…");
+    expect(badgeText(unknown, cats, t, at("2026-09-03T08:20:00"))).toBe("NO DATA");
+    expect(badgeText(unknown, cats, pt, at("2026-09-03T08:05:00"))).toBe("A VERIFICAR…");
   });
 
   it("pending has no badge", () => {
-    expect(badgeText(meal({ status: "pending" }), t, now)).toBe("");
+    expect(badgeText(meal({ status: "pending" }), cats, t, now)).toBe("");
   });
 });
 

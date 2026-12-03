@@ -1,22 +1,24 @@
 import { Link } from "react-router-dom";
 import CatAvatar from "./CatAvatar";
+import { useConfig } from "../config";
 import { useT } from "../i18n";
 import { catSubtitle } from "../labels";
 import { badgeText, catRows, mealState } from "../mealState";
 import useMinuteTick from "../useMinuteTick";
 
 function CompactBody({ meal, state }) {
+  const { cats } = useConfig();
   const dashed = state === "pending" || state === "unknown";
   return (
     <div className="meal-card__compact-row">
       <span className="meal-card__compact-time">{meal.time}</span>
       <div className="meal-card__compact-cats">
         {dashed && <span className="meal-card__compact-dash">—</span>}
-        {catRows(meal).map((cat) =>
+        {catRows(meal, cats).map((cat) =>
           cat.ate ? (
             <CatAvatar key={cat.id} cat={cat} size={18} />
           ) : !dashed ? (
-            <span key={cat.id} className="meal-card__miss" style={{ borderColor: cat.dotColor, color: cat.dotColor }}>
+            <span key={cat.id} className="meal-card__miss" style={{ borderColor: cat.color, color: cat.color }}>
               !
             </span>
           ) : null,
@@ -30,7 +32,8 @@ function CompactBody({ meal, state }) {
 function FullBody({ meal, state }) {
   useMinuteTick(); // keeps the overdue duration / checking-grace live
   const { t } = useT();
-  const badge = badgeText(meal, t);
+  const { cats } = useConfig();
+  const badge = badgeText(meal, cats, t);
   const showCats = state === "both" || state === "one";
 
   return (
@@ -48,7 +51,7 @@ function FullBody({ meal, state }) {
       {state === "unknown" && <div className="meal-card__pending-text">{t("meal.noData")}</div>}
       {showCats && (
         <div className="meal-card__cats">
-          {catRows(meal).map((cat) =>
+          {catRows(meal, cats).map((cat) =>
             cat.ate ? (
               <div className="cat-chip" key={cat.id}>
                 <CatAvatar cat={cat} size={32} />

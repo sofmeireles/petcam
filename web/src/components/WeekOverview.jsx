@@ -1,28 +1,31 @@
-import { CATS, catByApiValue } from "../cats";
+import { catByApiValue } from "../cats";
+import { useConfig } from "../config";
 import { groupByDate } from "../dates";
 import { useT } from "../i18n";
 import { weekdayInitial } from "../labels";
 import { mealState } from "../mealState";
 
-// Equal hard-edged stripes, one per cat in CATS order (the "both ate" pill and legend swatch).
-const ALL_CATS_GRADIENT = `linear-gradient(90deg, ${CATS.map(
-  (cat, i) => `${cat.dotColor} ${(i * 100) / CATS.length}% ${((i + 1) * 100) / CATS.length}%`,
-).join(", ")})`;
+// Equal hard-edged stripes, one per cat (the "both ate" pill and legend swatch).
+function allCatsGradient(cats) {
+  const stops = cats.map((cat, i) => `${cat.color} ${(i * 100) / cats.length}% ${((i + 1) * 100) / cats.length}%`);
+  return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
 
-function pillBackground(meal) {
+function pillBackground(meal, cats) {
   const state = mealState(meal);
   if (state === "pending") return "var(--pill-pending)";
   if (state === "unknown") return "var(--pill-unknown)";
   if (state === "missed") return "var(--pill-missed)";
-  if (state === "both") return ALL_CATS_GRADIENT;
+  if (state === "both") return allCatsGradient(cats);
   const diner = (meal.diners || [])[0];
-  return (catByApiValue(diner?.cat) || CATS[0]).dotColor;
+  return (catByApiValue(cats, diner?.cat) || cats[0]).color;
 }
 
 // `meals` = the flat summary list from GET /api/meals for the last 7 days (2 entries/day).
 // `today` (YYYY-MM-DD) is passed in so it rolls over with the parent's refresh.
 export default function WeekOverview({ meals, today }) {
   const { t, locale } = useT();
+  const { cats } = useConfig();
   const days = groupByDate(meals);
 
   return (
@@ -35,7 +38,7 @@ export default function WeekOverview({ meals, today }) {
               <div
                 className="week-grid__pill"
                 key={meal.time}
-                style={{ background: pillBackground(meal) }}
+                style={{ background: pillBackground(meal, cats) }}
               />
             ))}
             <span className="week-grid__weekday">{weekdayInitial(date, locale)}</span>
@@ -44,11 +47,11 @@ export default function WeekOverview({ meals, today }) {
       </div>
       <div className="legend">
         <span className="legend__item">
-          <span className="legend__swatch" style={{ background: ALL_CATS_GRADIENT }} />
+          <span className="legend__swatch" style={{ background: allCatsGradient(cats) }} />
           {t("week.legend.both")}
         </span>
         <span className="legend__item">
-          <span className="legend__swatch" style={{ background: CATS[0].dotColor }} />
+          <span className="legend__swatch" style={{ background: cats[0].color }} />
           {t("week.legend.one")}
         </span>
         <span className="legend__item">

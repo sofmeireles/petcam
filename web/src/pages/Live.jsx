@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import GearButton from "../components/GearButton";
 import Toggle from "../components/Toggle";
+import { useConfig } from "../config";
 import { useT } from "../i18n";
 import { liveVideoSupported, startLiveVideo } from "../liveVideo";
 
@@ -10,12 +11,8 @@ const REFRESH_MS = 1000;
 const RETRY_MS = 5000;
 const OVERLAY_KEY = "petcam.live.overlay";
 
-// Opens the camera vendor's own app, which streams with less delay. An Android intent link
-// (Chrome opens the Play Store if the app isn't installed); hidden on other platforms.
-// Chrome only launches activities that accept browsable links, so this goes through the
-// Tapo app's own tapo:// deep link (lands on its home screen). Change it for another camera.
-const CAMERA_APP_URL = "intent://camera/ob#Intent;scheme=tapo;package=com.tplink.iot;end";
-const showCameraAppLink = /Android/i.test(navigator.userAgent);
+// The camera app button uses an Android intent link (config/petcam.yml > camera.app_link).
+const isAndroid = /Android/i.test(navigator.userAgent);
 
 // `overlay` asks Frigate to draw the zones and the boxes of whatever it's tracking.
 function frameUrl(overlay) {
@@ -135,6 +132,7 @@ function LiveFrames({ overlay }) {
 // (or video not working on this browser) switches to frames.
 export default function Live() {
   const { t } = useT();
+  const { camera } = useConfig();
   const [overlay, setOverlay] = useState(loadOverlayPref);
   const [videoFailed, setVideoFailed] = useState(() => !liveVideoSupported());
 
@@ -148,7 +146,7 @@ export default function Live() {
   }
 
   return (
-    <section className="screen">
+    <section className="screen" style={{ "--live-aspect": camera.aspect_ratio }}>
       <header className="screen__header">
         <h1 className="screen__title screen__title--small">{t("live.title")}</h1>
         <div className="screen__cats">
@@ -160,9 +158,9 @@ export default function Live() {
 
       <Toggle checked={overlay} onChange={toggleOverlay} label={t("live.overlay")} />
 
-      {showCameraAppLink && (
-        <a className="add-row-btn live__app-link" href={CAMERA_APP_URL}>
-          {t("live.openCameraApp")}
+      {isAndroid && camera.app_link && (
+        <a className="add-row-btn live__app-link" href={camera.app_link}>
+          {t("live.openCameraApp", { app: camera.app_name || "camera" })}
         </a>
       )}
     </section>

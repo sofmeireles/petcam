@@ -35,6 +35,10 @@ const putJSON = (path, body) => sendJSON("PUT", path, body);
 const postJSON = (path, body) => sendJSON("POST", path, body);
 const deleteJSON = (path, body) => sendJSON("DELETE", path, body);
 
+export function getConfig() {
+  return getJSON("/config");
+}
+
 export function getStatus() {
   return getJSON("/status");
 }

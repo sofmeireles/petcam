@@ -61,12 +61,12 @@ class OverrideRepository
 
     def normalize_diner(raw, index, errors)
       cat, bowl = raw.values_at("cat", "bowl")
-      valid_cat = CatConstants::CATS.include?(cat)
-      valid_bowl = CatConstants::BOWLS.include?(bowl)
+      valid_cat = PetcamConfig.classifier_values.include?(cat)
+      valid_bowl = PetcamConfig::BOWLS.include?(bowl)
       errors << "cat ##{index + 1}: unknown cat (#{cat.inspect})" unless valid_cat
       errors << "cat ##{index + 1}: unknown bowl (#{bowl.inspect})" unless valid_bowl
 
-      { "cat" => cat, "bowl" => bowl, "mismatch" => valid_cat && valid_bowl && CatConstants::EXPECTED_CAT[bowl] != cat }
+      { "cat" => cat, "bowl" => bowl, "mismatch" => valid_cat && valid_bowl && PetcamConfig.expected_classifier(bowl) != cat }
     end
   end
 end

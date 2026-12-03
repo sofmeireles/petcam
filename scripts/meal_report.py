@@ -18,41 +18,67 @@ import json
 import os
 import sys
 import tempfile
-import time
 import urllib.request
 from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
+import yaml
 
 # ---------------------------------------------------------------------------
-# CONFIG
+# CONFIG — cats, bowls and thresholds come from config/petcam.yml (see
+# config/petcam.example.yml); the rest is wiring.
 # ---------------------------------------------------------------------------
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# /config inside the Frigate container; the repo's config/ when run from a checkout.
+CONFIG_DIR = os.environ.get("PETCAM_CONFIG_DIR", os.path.join(SCRIPT_DIR, "..", "config"))
+
+CLASSIFIER_VALUES = ("black", "orange/white")
+
+# Zone names, matching config/config.yml.
+LEFT_BOWL = "left_bowl"
+RIGHT_BOWL = "right_bowl"
+
+
+def load_settings(config_dir):
+    """config_dir/petcam.yml, or the bundled petcam.example.yml when there isn't one."""
+    path = os.path.join(config_dir, "petcam.yml")
+    if not os.path.isfile(path):
+        path = os.path.join(config_dir, "petcam.example.yml")
+    with open(path, "r", encoding="utf-8") as f:
+        settings = yaml.safe_load(f) or {}
+
+    cats = settings.get("cats") or []
+    problems = []
+    if sorted(c.get("classifier") for c in cats) != sorted(CLASSIFIER_VALUES):
+        problems.append(f"cats must be exactly one with classifier {CLASSIFIER_VALUES[0]!r} and one with {CLASSIFIER_VALUES[1]!r}")
+    if sorted(c.get("bowl") for c in cats) != sorted((LEFT_BOWL, RIGHT_BOWL)):
+        problems.append(f"each cat needs its own bowl: {LEFT_BOWL!r} or {RIGHT_BOWL!r}")
+    if problems:
+        sys.exit(f"error: invalid {path}: " + "; ".join(problems))
+    return settings
+
+
+SETTINGS = load_settings(CONFIG_DIR)
+_report = SETTINGS.get("meal_report") or {}
+
+# Which cat is trained to eat from which bowl. Used to flag mismatches.
+EXPECTED_CAT = {cat["bowl"]: cat["classifier"] for cat in SETTINGS["cats"]}
 
 # How many minutes before/after a scheduled time still count as that meal.
-WINDOW_MINUTES = 45
+WINDOW_MINUTES = _report.get("window_minutes", 45)
 
 # Minimum accumulated weight (duration_s * confidence, summed over every event with the same
 # cat+bowl pair) for that pair to count as a "diner" of the meal. Filters out a single brief,
-# low-confidence sighting. Real meals seen so far land above 3, pass-throughs below 1.3.
-MIN_DINER_WEIGHT = 1.5
+# low-confidence sighting.
+MIN_DINER_WEIGHT = _report.get("min_diner_weight", 1.5)
 
 # Frigate's internal, unauthenticated API. Only reachable from inside the compose network —
 # port 5000 is deliberately not published to the host (see docker-compose.yml).
 FRIGATE_URL = os.environ.get("FRIGATE_URL", "http://localhost:5000")
 CAMERA = "feeder"
 LABEL = "cat"
-
-# Zone names, matching config/config.yml.
-LEFT_BOWL = "left_bowl"
-RIGHT_BOWL = "right_bowl"
-
-# Which cat is trained to eat from which bowl. Used to flag mismatches.
-# Keep in sync with api/app/models/cat_constants.rb and web/src/cats.js.
-EXPECTED_CAT = {
-    LEFT_BOWL: "orange/white",
-    RIGHT_BOWL: "black",
-}
 
 HISTORY_JSON = os.environ.get("MEAL_HISTORY_JSON", "/data/meals.json")
 # Written by the Rails app (Settings page and manual corrections); read fresh on every run.
@@ -68,27 +94,27 @@ HEARTBEAT_SLACK = timedelta(minutes=20)
 API_URL = os.environ.get("API_URL", "http://api:80")
 
 # --- Color classification thresholds (HSV: H is 0-179, S and V are 0-255 in OpenCV) ---
-# Starting points — calibrate against your own cats with scripts/calibrate.py
-# (see README > "Calibrating color detection").
+# Calibrate them for your own cats with scripts/calibrate.py (README > "Calibrating color
+# detection").
 
 # Below this saturation signal the camera is assumed to be in infrared (monochrome) mode and
 # classification switches to brightness.
-MIN_COLOR_SATURATION = 40
+MIN_COLOR_SATURATION = _report.get("min_color_saturation", 40)
 
 # Percentile used to summarize a crop's saturation. A median is dragged down by the
 # low-saturation background a loose detector box includes; a high percentile instead asks
 # "is there a decent patch of real color anywhere in the crop".
-SATURATION_PERCENTILE = 90
+SATURATION_PERCENTILE = _report.get("saturation_percentile", 90)
 
 # IR mode: light fur reflects infrared and comes out bright, black fur comes out dark.
-# Cutoff on average V. Measured: black cat ~95-112, orange/white ~142-157.
-IR_BRIGHTNESS_THRESHOLD = 130
+# Cutoff on average V.
+IR_BRIGHTNESS_THRESHOLD = _report.get("ir_brightness_threshold", 130)
 
 # Color mode (daytime).
-ORANGE_HUE_MIN = 5
-ORANGE_HUE_MAX = 30
-ORANGE_SAT_MIN = 60  # below this it's beige/wood rather than orange fur
-BLACK_MAX_V = 70  # dark pixels (any hue) count as "black"
+ORANGE_HUE_MIN = _report.get("orange_hue_min", 5)
+ORANGE_HUE_MAX = _report.get("orange_hue_max", 30)
+ORANGE_SAT_MIN = _report.get("orange_sat_min", 60)  # below this it's beige/wood, not fur
+BLACK_MAX_V = _report.get("black_max_v", 70)  # dark pixels (any hue) count as "black"
 
 
 # ---------------------------------------------------------------------------

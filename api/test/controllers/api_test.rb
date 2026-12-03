@@ -9,6 +9,12 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal 14, body["meals"].size
   end
 
+  test "GET /api/config" do
+    get "/api/config"
+    assert_response :success
+    assert_equal %w[black orange/white], response.parsed_body["cats"].map { |c| c["classifier"] }
+  end
+
   test "GET /api/meals/:date rejects a bad date" do
     get "/api/meals/yesterday"
     assert_response :bad_request

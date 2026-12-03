@@ -150,6 +150,28 @@ class RecordResultTest(unittest.TestCase):
         notify.assert_not_called()
 
 
+class SettingsTest(unittest.TestCase):
+    def write_config(self, d, text):
+        with open(os.path.join(d, "petcam.yml"), "w") as f:
+            f.write(text)
+
+    def test_falls_back_to_the_example(self):
+        settings = mr.load_settings(os.path.join(os.path.dirname(__file__), "..", "..", "config"))
+        self.assertEqual({c["classifier"] for c in settings["cats"]}, {"black", "orange/white"})
+
+    def test_reads_petcam_yml(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_config(d, "cats:\n  - {classifier: black, bowl: left_bowl}\n  - {classifier: orange/white, bowl: right_bowl}\n")
+            settings = mr.load_settings(d)
+        self.assertEqual(settings["cats"][0]["bowl"], "left_bowl")
+
+    def test_rejects_two_cats_on_one_bowl(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write_config(d, "cats:\n  - {classifier: black, bowl: left_bowl}\n  - {classifier: orange/white, bowl: left_bowl}\n")
+            with self.assertRaises(SystemExit):
+                mr.load_settings(d)
+
+
 class FilesTest(unittest.TestCase):
     def test_corrupt_history_aborts(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:

@@ -3,7 +3,7 @@
 # config.yml is git-ignored because Frigate rewrites it when you edit settings in its UI.
 #
 # The camera looks straight down at a 2-bowl feeder. Which cat is trained to which bowl is
-# set in scripts/meal_report.py (EXPECTED_CAT).
+# set in config/petcam.yml.
 
 mqtt:
   enabled: false # the meal report uses Frigate's HTTP API, no broker needed

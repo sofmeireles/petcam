@@ -1,26 +1,17 @@
-// The one place that maps the app's cat identities (name, look) to the backend's raw
-// classifier values ("black" / "orange/white" — see scripts/meal_report.py CATS constants).
-// Order matters: this is also the display order everywhere (header icons, chips, week grid).
+// The cats come from config/petcam.yml via GET /api/config (see config/). This shapes them
+// for the UI. `apiValue` is the classifier label ("black" / "orange/white") that meals
+// refer to cats by; the array order is the display order everywhere.
+export function toCats(configCats) {
+  return configCats.map((cat) => ({
+    id: cat.classifier,
+    apiValue: cat.classifier,
+    name: cat.name,
+    bowl: cat.bowl,
+    color: cat.color,
+    avatar: cat.avatar || cat.color,
+  }));
+}
 
-export const CATS = [
-  {
-    id: "zuko",
-    apiValue: "black",
-    name: "Zuko",
-    hue: 15,
-    furGradient: "radial-gradient(circle at 32% 28%, #3c3c3c, #050505)",
-    dotColor: "#2a2a2a",
-  },
-  {
-    id: "mochi",
-    apiValue: "orange/white",
-    name: "Mochi",
-    hue: 25,
-    furGradient: "linear-gradient(165deg, oklch(78% 0.15 55) 54%, #fdfaf1 54%)",
-    dotColor: "oklch(68% 0.16 55)",
-  },
-];
-
-export function catByApiValue(apiValue) {
-  return CATS.find((c) => c.apiValue === apiValue) || null;
+export function catByApiValue(cats, apiValue) {
+  return cats.find((c) => c.apiValue === apiValue) || null;
 }

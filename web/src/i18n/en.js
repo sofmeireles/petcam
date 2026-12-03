@@ -7,6 +7,8 @@ export default {
   "nav.live": "LIVE",
 
   "common.loading": "Loading…",
+  "common.retry": "Try again",
+  "config.error": "Can't reach the petcam server.",
   "common.back": "Back",
   "common.saving": "saving…",
   "common.notePlaceholder": "note (optional)",
@@ -27,7 +29,7 @@ export default {
   "live.unavailable": "The camera isn't available right now.",
   "live.reconnecting": "reconnecting…",
   "live.overlay": "show bowl zones and detections",
-  "live.openCameraApp": "Open in the Tapo app ↗",
+  "live.openCameraApp": "Open in the {app} app ↗",
 
   "today.error": "Couldn't load today's meals.",
 
@@ -70,7 +72,7 @@ export default {
   "detail.saveOverride": "save correction",
   "detail.cancel": "cancel",
   "detail.downloadPhotos": "↓ Download {name}'s photos",
-  "detail.mediaExpired": "Video no longer available — recordings are only kept for 7 days.",
+  "detail.mediaExpired": "Video no longer available — recordings are only kept for {days} days.",
   "detail.unidentifiedPhotos": "photos with no identified cat",
   "detail.allEvents": "all events in this window ({count}) · to check by eye whether detection failed",
   "detail.eventCat": "{name} ({confidence}%)",
