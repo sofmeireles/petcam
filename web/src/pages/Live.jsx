@@ -12,8 +12,9 @@ const OVERLAY_KEY = "petcam.live.overlay";
 
 // Opens the camera vendor's own app, which streams with less delay. An Android intent link
 // (Chrome opens the Play Store if the app isn't installed); hidden on other platforms.
-// Change the package for a non-Tapo camera.
-const CAMERA_APP_URL = "intent://#Intent;package=com.tplink.iot;end";
+// Chrome only launches activities that accept browsable links, so this goes through the
+// Tapo app's own tapo:// deep link (lands on its home screen). Change it for another camera.
+const CAMERA_APP_URL = "intent://camera/ob#Intent;scheme=tapo;package=com.tplink.iot;end";
 const showCameraAppLink = /Android/i.test(navigator.userAgent);
 
 // `overlay` asks Frigate to draw the zones and the boxes of whatever it's tracking.
