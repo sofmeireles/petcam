@@ -1,22 +1,17 @@
-# Frigate NVR — cat feeder surveillance.
+# petcam — Frigate NVR + meal-history API + PWA. See README.md.
 #
-# Usage:
-#   Mac (dev):     docker compose up -d          (with OrbStack running)
-#   Ubuntu (prod): same folder copied over, same command (see README > Deploy).
-#
-# UI/API: http://localhost:8971  (built-in login required — safe to expose on the home LAN)
+#   cp .env.example .env && cp config/config.example.yml config/config.yml
+#   docker compose up -d --build
 
 services:
   frigate:
     container_name: frigate
     image: ghcr.io/blakeblackshear/frigate:stable
     restart: unless-stopped
-    stop_grace_period: 30s # gives Frigate time to close any in-progress clips
+    stop_grace_period: 30s # time to close in-progress clips
 
-    # shm_size: each camera in "detect" mode needs shared memory for frame buffers.
-    # Rough formula: width * height * 1.5 * 9 (buffers) per camera, in bytes.
-    # 256mb is comfortable for 1 camera at the reduced detection resolution (see config.yml).
-    # Bump this if you add more cameras later.
+    # Frame buffers for detection: roughly width * height * 1.5 * 9 bytes per camera.
+    # Plenty for one camera at 640x480; raise it if you add cameras.
     shm_size: "256mb"
 
     volumes:
@@ -25,73 +20,52 @@ services:
       - ./storage:/media/frigate
       - ./scripts:/scripts:ro
       - ./data:/data
-      - type: tmpfs # in-memory filesystem for recording segments before they're processed
+      - type: tmpfs # recording segments are staged in memory before being written out
         target: /tmp/cache
         tmpfs:
           size: 1000000000 # 1GB
 
     ports:
-      # The internal unauthenticated API/UI (port 5000) is intentionally NOT published.
-      # scripts/meal_report.py and calibrate.py reach it via `docker exec`, over the
-      # container's own network namespace — they work fine without this port ever being
-      # published to the host. Uncomment below only for local debugging from the Mac/Ubuntu
-      # host itself; bound to 127.0.0.1 so it's never reachable from the rest of the LAN:
-      # - "127.0.0.1:5000:5000"
-      - "8971:8971" # authenticated UI + API (login required) — use this for LAN/app access
-      - "8554:8554" # RTSP re-streamed by Frigate (go2rtc)
-      - "8555:8555/tcp" # WebRTC (low-latency live view)
-      - "8555:8555/udp"
+      # Frigate's UI, with its own login. Reachable from the home LAN over plain HTTP — see
+      # README > "Security". Change to "127.0.0.1:8971:8971" to keep it local to the host.
+      - "8971:8971"
+      # Port 5000 (unauthenticated API) is deliberately not published: the meal report runs
+      # inside this container and nginx/Rails reach it over the compose network.
+      # 8554 (RTSP restream) and 8555 (WebRTC) aren't published either; add them back only if
+      # you set up go2rtc and understand the RTSP restream has no authentication.
 
     environment:
       FRIGATE_RTSP_PASSWORD: "${FRIGATE_RTSP_PASSWORD}"
-      # So meal_report.py can POST a missed-meal notification straight to Rails, over the
-      # compose network by service name — see api/app/controllers/api/internal/notifications_controller.rb.
+      # meal_report.py posts missed-meal notifications to Rails over the compose network.
       API_URL: http://api:80
 
-    # --- Hardware acceleration (Ubuntu only, Intel iGPU) ---
-    # Uncomment when deploying to Ubuntu so ffmpeg decodes via VAAPI instead of pure CPU
-    # (this only helps video decoding, not detection itself).
-    # /dev/dri doesn't exist on the Mac under OrbStack, so it stays commented out by default.
+    # Intel iGPU video decoding (Linux only). /dev/dri doesn't exist on macOS.
     # devices:
     #   - /dev/dri/renderD128:/dev/dri/renderD128
 
-  # Rails API — reads ./data/meals.json (written by scripts/meal_report.py) and proxies a
-  # Frigate reachability check. No database (see api/README, generated with
-  # --skip-active-record): JSON files are the only state. `./data` and `./config` are
-  # read-write so Rails can own its own small JSON stores (schedule, manual overrides, push
-  # subscriptions) — see api/app/models/concerns/atomic_json_store.rb for why this doesn't
-  # need a locking fight with meal_report.py's cron: each file has exactly one writer.
-  # Never published directly — only `web` (nginx) talks to it, over the compose network by
-  # service name (except the /api/internal/* routes, which meal_report.py itself calls
-  # directly by service name too — see docker-compose.yml's frigate.environment.API_URL).
+  # Rails API (no database — JSON files in ./data are all the state). Only reachable through
+  # `web`, apart from /api/internal/*, which meal_report.py calls directly.
   api:
     container_name: api
     build: ./api
     restart: unless-stopped
     volumes:
+      - /etc/localtime:/etc/localtime:ro # meal times are local time
       - ./data:/data
-      - ./config:/config
     environment:
-      RAILS_MASTER_KEY: "${RAILS_MASTER_KEY}"
       FRIGATE_URL: http://frigate:5000
       MEAL_HISTORY_JSON: /data/meals.json
-      SCHEDULE_JSON: /config/schedule.json
+      SCHEDULE_JSON: /data/schedule.json
       OVERRIDES_JSON: /data/overrides.json
       PUSH_SUBSCRIPTIONS_JSON: /data/push_subscriptions.json
-      # Web Push (missed-meal notifications) — generate once with:
-      #   docker compose run --rm api bin/rails runner \
-      #     'k = Webpush.generate_key; puts "VAPID_PUBLIC_KEY=#{k.public_key}"; puts "VAPID_PRIVATE_KEY=#{k.private_key}"'
-      # then set the real values in .env (never commit them — see .env.example).
       VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY}"
       VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY}"
       VAPID_SUBJECT: "${VAPID_SUBJECT}"
     depends_on:
       - frigate
 
-  # Static PWA build (Vite/React) served by nginx, which also proxies /api/* to `api` and
-  # /media/frigate/* to Frigate's internal port for event snapshots/clips (see
-  # web/nginx.conf). Bound to 127.0.0.1 only — `tailscale serve` is what exposes this
-  # externally over HTTPS, not this compose file (see README > Tailscale).
+  # The PWA, served by nginx, which also proxies /api/* to `api` and event snapshots/clips to
+  # Frigate (see web/nginx.conf). Bound to localhost: `tailscale serve` exposes it over HTTPS.
   web:
     container_name: web
     build: ./web

@@ -1,0 +1,122 @@
+# Frigate configuration for the cat feeder — copy to config/config.yml and adjust.
+# Schema for the 0.17 series (see https://docs.frigate.video/configuration/reference/).
+# config.yml is git-ignored because Frigate rewrites it when you edit settings in its UI.
+#
+# The camera looks straight down at a 2-bowl feeder. Which cat is trained to which bowl is
+# set in scripts/meal_report.py (EXPECTED_CAT).
+
+mqtt:
+  enabled: false # the meal report uses Frigate's HTTP API, no broker needed
+
+# Frigate serves 8971 over TLS with a self-signed cert by default, which makes plain http://
+# requests fail with "400 Bad Request". Disabled here because 8971 is meant for the home LAN
+# only — see README > "Security".
+tls:
+  enabled: false
+
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3
+
+cameras:
+  feeder:
+    ffmpeg:
+      inputs:
+        # --- Tapo C100/C200 (see README > "Enabling RTSP on a Tapo camera") ---
+        # stream2 (640x360) for detection, stream1 (1080p) for recording.
+        - path: rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream2
+          roles:
+            - detect
+        - path: rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream1
+          roles:
+            - record
+
+        # --- Or an Android phone running "IP Webcam", for testing ---
+        # (see README > "Testing with a phone"). Use the IP:port the app shows.
+        # - path: rtsp://192.168.1.50:8080/h264_ulaw.sdp
+        #   input_args: preset-rtsp-generic
+        #   roles:
+        #     - detect
+        #     - record
+        # If its RTSP stream is unstable, MJPEG over HTTP instead:
+        # - path: http://192.168.1.50:8080/video
+        #   input_args: preset-http-mjpeg
+        #   roles:
+        #     - detect
+        #     - record
+
+    detect:
+      enabled: true
+      width: 640
+      height: 480
+      fps: 5 # eating cats don't move fast
+
+    objects:
+      track:
+        - cat
+      filters:
+        cat:
+          # A black cat under night IR has very little contrast against a dark floor; these are
+          # lower than Frigate's defaults so it still gets detected. The zones' loitering_time
+          # is what filters out shadows and quick pass-throughs.
+          threshold: 0.5
+          min_area: 2000 # pixels of the 640x480 detect frame
+          min_score: 0.3
+
+    # Placeholder zones (left/right halves of the frame) — redraw them over your bowls with
+    # Frigate's zone editor, see README > "Calibrating the zones". scripts/meal_report.py
+    # depends on the names left_bowl and right_bowl.
+    #
+    # Frigate matches a zone on the bottom-center of the cat's bounding box, which while
+    # eating sits on the floor in front of the bowl, not on the bowl itself — draw each zone
+    # down and out toward that floor area, not just around the rim.
+    zones:
+      left_bowl:
+        coordinates: 0,0,0.5,0,0.5,1,0,1
+        inertia: 1
+        loitering_time: 3 # seconds in the zone before it counts, ignores pass-throughs
+      right_bowl:
+        coordinates: 0.5,0,1,0,1,1,0.5,1
+        inertia: 1
+        loitering_time: 3
+      # Optional loose zone around the whole feeder, not used by the meal report: it makes a
+      # cat that came close but never registered in a bowl zone still show up as an alert.
+      feeder_area:
+        coordinates: 0.1,0.1,0.9,0.1,0.9,0.9,0.1,0.9
+        inertia: 1
+        loitering_time: 3
+
+    review:
+      alerts:
+        labels:
+          - cat
+        # Without required_zones cat events are filed as "detections" instead of "alerts";
+        # both are retained the same way below.
+        required_zones:
+          - left_bowl
+          - right_bowl
+          - feeder_area
+
+    record:
+      enabled: true
+      # No continuous/motion recording: only clips around detections are kept.
+      alerts:
+        retain:
+          days: 7
+        pre_capture: 5
+        post_capture: 10
+      detections:
+        retain:
+          days: 7
+        pre_capture: 5
+        post_capture: 10
+
+    snapshots:
+      enabled: true
+      # Must stay false: a box drawn over the cat would skew the meal report's color analysis.
+      bounding_box: false
+      retain:
+        default: 7
+
+version: 0.17-0
