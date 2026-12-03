@@ -23,15 +23,16 @@ export default defineConfig({
         // Layers push/notificationclick handling (see src/push.js) onto the generated
         // service worker without switching strategies (generateSW, unchanged).
         importScripts: ["push-sw.js"],
-        // Default globPatterns skip woff/woff2 — without this the self-hosted Archivo
-        // Black/Space Mono files (see src/main.jsx) are fetched on first paint but never
-        // precached, so a fully-offline install would fall back to a system font.
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2}"],
+        // Default globPatterns skip fonts — without this the self-hosted Archivo Black/Space
+        // Mono files (see src/main.jsx) are fetched on first paint but never precached, so a
+        // fully-offline install would fall back to a system font. woff2 only: every browser
+        // with service workers supports it, the .woff fallbacks are never fetched.
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
       },
       manifest: {
         name: "petcam",
         short_name: "petcam",
-        description: "Refeições do alimentador dos gatos",
+        description: "Meals from the cat feeder",
         start_url: "/",
         scope: "/",
         display: "standalone",

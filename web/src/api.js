@@ -1,5 +1,5 @@
 // Thin fetch wrappers around the Rails API. Same origin (nginx proxies /api/* to the
-// Rails app), so no base URL/CORS config needed — see README > "Arquitetura".
+// Rails app), so no base URL/CORS config needed — see README > "Architecture".
 
 const BASE = "/api";
 
@@ -62,7 +62,7 @@ export function saveSchedule(entries) {
   return putJSON("/schedule", { meal_times: entries });
 }
 
-// --- Manual meal override (MealDetail's "corrigir à mão") — see
+// --- Manual meal override (MealDetail's "correct it by hand") — see
 // api/app/models/override_repository.rb. Both return the recomputed meal so the caller can
 // swap it straight into state without a second fetch. ---
 
@@ -81,24 +81,12 @@ export function getVapidPublicKey() {
   return getJSON("/push/vapid_public_key");
 }
 
-export function subscribeToPush(subscription) {
-  return postJSON("/push/subscribe", subscription);
+// Upsert by endpoint — safe to re-send for an existing subscription. `locale` ("en" / "pt") is
+// what the server localizes this device's notification text with.
+export function subscribeToPush(subscription, locale) {
+  return postJSON("/push/subscribe", { ...subscription, locale });
 }
 
 export function unsubscribeFromPush(endpoint) {
   return deleteJSON("/push/subscribe", { endpoint });
-}
-
-// Local calendar date as YYYY-MM-DD (not UTC — meal times are local, see meal_report.py).
-export function todayISO() {
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-export function isoDaysAgo(n) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  const pad = (v) => String(v).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

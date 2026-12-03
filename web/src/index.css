@@ -1,5 +1,4 @@
-/* Design tokens — see design_handoff_petcam/README.md > "Design Tokens". No dark mode: this
-   app only implements the light palette from the handoff. */
+/* Design tokens. No dark mode: this app only implements the light palette from the design. */
 :root {
   --page-bg: #d9d2c4;
   --app-bg: linear-gradient(160deg, oklch(95% 0.035 90), oklch(89% 0.045 85));
@@ -886,6 +885,17 @@ button {
 .settings-note {
   font-size: 12px;
   color: var(--muted);
+}
+
+.settings-select {
+  align-self: flex-start;
+  font-family: var(--font-body);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 8px;
+  background: #fff;
+  color: var(--text);
 }
 
 /* --- toggle switch (pill track + sliding thumb) --- */

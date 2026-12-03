@@ -2,7 +2,8 @@
 // from a meal object as returned by the API (see api/app/models/meal_repository.rb#build_meal).
 // meal.diners is guaranteed non-empty whenever meal.status === "eaten" (see diners_for there).
 
-import { CATS, catByApiValue } from "./cats";
+import { CATS } from "./cats";
+import { parseISODate, todayISO } from "./dates";
 
 export function mealState(meal) {
   if (meal.status === "pending") return "pending";
@@ -12,7 +13,7 @@ export function mealState(meal) {
   return distinctCats.size >= 2 ? "both" : "one";
 }
 
-// Always returns one row per known cat (CATS order), so the UI can render "ainda não comeu"
+// Always returns one row per known cat (CATS order), so the UI can render "hasn't eaten yet"
 // for whichever cat has no matching diner — same shape the design's per-cat cards expect.
 export function catRows(meal) {
   const diners = meal.diners || [];
@@ -28,15 +29,10 @@ export function catRows(meal) {
 }
 
 function mealDateTime(meal) {
-  const [y, m, d] = meal.date.split("-").map(Number);
+  const d = parseISODate(meal.date);
   const [h, min] = meal.time.split(":").map(Number);
-  return new Date(y, m - 1, d, h, min, 0, 0);
-}
-
-function isToday(meal) {
-  const now = new Date();
-  const [y, m, d] = meal.date.split("-").map(Number);
-  return now.getFullYear() === y && now.getMonth() === m - 1 && now.getDate() === d;
+  d.setHours(h, min, 0, 0);
+  return d;
 }
 
 export function fmtOverdue(ms) {
@@ -51,21 +47,19 @@ const CHECKING_GRACE_MS = 20 * 60_000;
 
 // `now` is threaded through explicitly (rather than read here) so callers can drive it off
 // useMinuteTick and get a live-updating overdue duration without this function needing state.
-export function badgeText(meal, now = new Date()) {
+export function badgeText(meal, t, now = new Date()) {
   const state = mealState(meal);
-  if (state === "both") return "OS DOIS COMERAM!";
+  if (state === "both") return t("meal.badge.both");
   if (state === "one") {
     const diner = catRows(meal).find((c) => c.ate);
-    return diner ? `SÓ O ${diner.name.toUpperCase()} COMEU` : "";
+    return diner ? t("meal.badge.one", { name: diner.name.toUpperCase() }) : "";
   }
   if (state === "missed") {
-    if (!isToday(meal)) return "FALHOU";
+    if (meal.date !== todayISO(now)) return t("meal.badge.missed");
     return fmtOverdue(now - mealDateTime(meal));
   }
   if (state === "unknown") {
-    return now - mealDateTime(meal) < CHECKING_GRACE_MS ? "A VERIFICAR…" : "SEM REGISTO";
+    return now - mealDateTime(meal) < CHECKING_GRACE_MS ? t("meal.badge.checking") : t("meal.badge.unknown");
   }
   return "";
 }
-
-export { catByApiValue };

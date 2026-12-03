@@ -1,24 +1,34 @@
 // Display labels for the raw values coming from the API (which mirror
 // scripts/meal_report.py's vocabulary — see EXPECTED_CAT / LEFT_BOWL / RIGHT_BOWL there).
 
-const BOWLS = {
-  left_bowl: "prato esquerdo",
-  right_bowl: "prato direito",
-};
+import { parseISODate } from "./dates";
+import { lookup } from "./i18n/translate";
 
-export function plateLabel(bowl) {
-  return bowl ? BOWLS[bowl] || bowl : "prato não identificado";
+export const BOWLS = ["left_bowl", "right_bowl"];
+
+export function plateLabel(bowl, t) {
+  if (!bowl) return t("bowl.unknown");
+  return BOWLS.includes(bowl) ? t(`bowl.${bowl}`) : bowl;
 }
 
-const WEEKDAYS = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SAB"];
-const MONTHS = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
-
-// "QUI · 3 SET" — header/day-block label style from the design.
-export function fmtDateLabel(d) {
-  return `${WEEKDAYS[d.getDay()]} · ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+// Per-cat line under the name on meal cards and the meal detail.
+export function catSubtitle(cat, t) {
+  if (!cat.ate) return t("cat.notYet");
+  if (cat.mismatch) return t("cat.swapped", { bowl: plateLabel(cat.bowl, t) });
+  return t("cat.usual", { bowl: plateLabel(cat.bowl, t) });
 }
 
-export function formatDate(dateStr) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return fmtDateLabel(new Date(y, m - 1, d));
+// "THU · 3 SEP" — header/day-block label style from the design.
+function fmtDateLabel(d, locale) {
+  const weekdays = lookup(locale, "date.weekdays");
+  const months = lookup(locale, "date.months");
+  return `${weekdays[d.getDay()]} · ${d.getDate()} ${months[d.getMonth()]}`;
+}
+
+export function formatDate(dateStr, locale) {
+  return fmtDateLabel(parseISODate(dateStr), locale);
+}
+
+export function weekdayInitial(dateStr, locale) {
+  return lookup(locale, "date.weekdayInitials")[parseISODate(dateStr).getDay()];
 }

@@ -1,5 +1,5 @@
-// Shared pill toggle switch (track + sliding thumb) — see SETTINGS_HANDOFF.md: "All toggles are
-// custom-styled switches ... this is a deliberate revision from an earlier button-based draft."
+// Shared pill toggle switch (track + sliding thumb) — all toggles in the app use this rather
+// than native checkboxes.
 export default function Toggle({ checked, onChange, label, disabled = false }) {
   return (
     <button

@@ -1,5 +1,4 @@
-// The sitting-cat silhouette (ear tufts) from the design, reused at every avatar size —
-// see design_handoff_petcam/README.md > Assets.
+// The sitting-cat silhouette (ear tufts) from the design, reused at every avatar size.
 function CatGlyph({ size }) {
   const w = size * 0.53;
   const h = size * 0.47;

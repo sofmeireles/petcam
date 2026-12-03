@@ -4,20 +4,55 @@ import GearButton from "../components/GearButton";
 import MealCard from "../components/MealCard";
 import WeekOverview from "../components/WeekOverview";
 import { CATS } from "../cats";
-import { getMeals, isoDaysAgo, todayISO } from "../api";
-import { fmtDateLabel } from "../labels";
+import { getMeals } from "../api";
+import { isoDaysAgo, todayISO } from "../dates";
+import { useT } from "../i18n";
+import { formatDate } from "../labels";
+
+// The page can stay open (installed PWA) for days — refresh on return and periodically, and
+// let `today` roll over at midnight with it.
+const REFRESH_MS = 5 * 60_000;
 
 export default function Today() {
+  const { t, locale } = useT();
+  const [today, setToday] = useState(() => todayISO());
   const [meals, setMeals] = useState(null);
   const [error, setError] = useState(null);
-  const today = todayISO();
 
   useEffect(() => {
-    getMeals({ from: isoDaysAgo(6), to: today })
-      .then((data) => setMeals(data.meals))
-      .catch((err) => setError(err.message));
-    // today is stable for the component's lifetime (a new day means a remount via routing)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+    let latest = 0;
+
+    async function refresh() {
+      const request = ++latest;
+      const now = new Date();
+      const day = todayISO(now);
+      try {
+        const data = await getMeals({ from: isoDaysAgo(6, now), to: day });
+        if (cancelled || request !== latest) return; // a newer refresh superseded this one
+        setToday(day);
+        setMeals(data.meals);
+        setError(null);
+      } catch (err) {
+        if (cancelled || request !== latest) return;
+        setError(err.message);
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") refresh();
+    }
+
+    refresh();
+    const id = setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", refresh);
+    };
   }, []);
 
   const todayMeals = meals ? meals.filter((m) => m.date === today) : null;
@@ -25,7 +60,7 @@ export default function Today() {
   return (
     <section className="screen">
       <header className="screen__header">
-        <h1 className="screen__title">HOJE</h1>
+        <h1 className="screen__title">{t("today.title")}</h1>
         <div className="screen__cats">
           {CATS.map((cat) => (
             <CatAvatar key={cat.id} cat={cat} size={34} />
@@ -33,10 +68,12 @@ export default function Today() {
           <GearButton />
         </div>
       </header>
-      <div className="screen__date">{fmtDateLabel(new Date())}</div>
+      <div className="screen__date">{formatDate(today, locale)}</div>
 
-      {error && <p className="error">Não consegui carregar as refeições de hoje.</p>}
-      {!meals && !error && <p className="loading">A carregar…</p>}
+      {/* A failed background refresh keeps showing the last good data (StatusBanner already
+          flags the server as unreachable). */}
+      {error && !meals && <p className="error">{t("today.error")}</p>}
+      {!meals && !error && <p className="loading">{t("common.loading")}</p>}
       {todayMeals && (
         <div className="today-meals">
           {todayMeals.map((meal) => (
@@ -44,7 +81,7 @@ export default function Today() {
           ))}
         </div>
       )}
-      {meals && <WeekOverview meals={meals} />}
+      {meals && <WeekOverview meals={meals} today={today} />}
     </section>
   );
 }

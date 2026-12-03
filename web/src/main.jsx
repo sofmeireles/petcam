@@ -6,6 +6,7 @@ import "@fontsource/space-mono/400.css";
 import "@fontsource/space-mono/700.css";
 import "./index.css";
 import App from "./App.jsx";
+import { I18nProvider } from "./i18n";
 import Today from "./pages/Today.jsx";
 import History from "./pages/History.jsx";
 import MealDetail from "./pages/MealDetail.jsx";
@@ -13,15 +14,17 @@ import Settings from "./pages/Settings.jsx";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
-    <BrowserRouter>
-      <Routes>
-        <Route element={<App />}>
-          <Route index element={<Today />} />
-          <Route path="history" element={<History />} />
-          <Route path="meal/:date/:time" element={<MealDetail />} />
-          <Route path="settings" element={<Settings />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <I18nProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route element={<App />}>
+            <Route index element={<Today />} />
+            <Route path="history" element={<History />} />
+            <Route path="meal/:date/:time" element={<MealDetail />} />
+            <Route path="settings" element={<Settings />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </I18nProvider>
   </StrictMode>,
 );

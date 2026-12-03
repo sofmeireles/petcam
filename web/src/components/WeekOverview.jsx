@@ -1,73 +1,63 @@
-import { CATS } from "../cats";
+import { CATS, catByApiValue } from "../cats";
+import { groupByDate } from "../dates";
+import { useT } from "../i18n";
+import { weekdayInitial } from "../labels";
 import { mealState } from "../mealState";
-import { todayISO } from "../api";
 
-const WEEKDAY_INITIAL = ["D", "S", "T", "Q", "Q", "S", "S"];
-
-const [ZUKO, MOCHI] = CATS;
+// Equal hard-edged stripes, one per cat in CATS order (the "both ate" pill and legend swatch).
+const ALL_CATS_GRADIENT = `linear-gradient(90deg, ${CATS.map(
+  (cat, i) => `${cat.dotColor} ${(i * 100) / CATS.length}% ${((i + 1) * 100) / CATS.length}%`,
+).join(", ")})`;
 
 function pillBackground(meal) {
   const state = mealState(meal);
   if (state === "pending") return "var(--pill-pending)";
   if (state === "unknown") return "var(--pill-unknown)";
   if (state === "missed") return "var(--pill-missed)";
-  if (state === "both") return `linear-gradient(90deg, ${ZUKO.dotColor} 0 50%, ${MOCHI.dotColor} 50% 100%)`;
+  if (state === "both") return ALL_CATS_GRADIENT;
   const diner = (meal.diners || [])[0];
-  return diner?.cat === MOCHI.apiValue ? MOCHI.dotColor : ZUKO.dotColor;
+  return (catByApiValue(diner?.cat) || CATS[0]).dotColor;
 }
 
 // `meals` = the flat summary list from GET /api/meals for the last 7 days (2 entries/day).
-export default function WeekOverview({ meals }) {
-  const today = todayISO();
-  const byDate = new Map();
-  for (const meal of meals) {
-    if (!byDate.has(meal.date)) byDate.set(meal.date, []);
-    byDate.get(meal.date).push(meal);
-  }
-  const days = [...byDate.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+// `today` (YYYY-MM-DD) is passed in so it rolls over with the parent's refresh.
+export default function WeekOverview({ meals, today }) {
+  const { t, locale } = useT();
+  const days = groupByDate(meals);
 
   return (
     <div className="week-overview">
-      <div className="week-overview__label">ESTA SEMANA</div>
+      <div className="week-overview__label">{t("week.title")}</div>
       <div className="week-grid">
-        {days.map(([date, dayMeals]) => {
-          const [y, m, d] = date.split("-").map(Number);
-          const weekday = new Date(y, m - 1, d).getDay();
-          const isToday = date === today;
-          const sorted = [...dayMeals].sort((a, b) => (a.time < b.time ? -1 : 1));
-          return (
-            <div className={`week-grid__day${isToday ? " week-grid__day--today" : ""}`} key={date}>
-              {sorted.map((meal) => (
-                <div
-                  className="week-grid__pill"
-                  key={meal.time}
-                  style={{ background: pillBackground(meal) }}
-                />
-              ))}
-              <span className="week-grid__weekday">{WEEKDAY_INITIAL[weekday]}</span>
-            </div>
-          );
-        })}
+        {days.map(([date, dayMeals]) => (
+          <div className={`week-grid__day${date === today ? " week-grid__day--today" : ""}`} key={date}>
+            {dayMeals.map((meal) => (
+              <div
+                className="week-grid__pill"
+                key={meal.time}
+                style={{ background: pillBackground(meal) }}
+              />
+            ))}
+            <span className="week-grid__weekday">{weekdayInitial(date, locale)}</span>
+          </div>
+        ))}
       </div>
       <div className="legend">
         <span className="legend__item">
-          <span
-            className="legend__swatch"
-            style={{ background: `linear-gradient(90deg, ${ZUKO.dotColor} 0 50%, ${MOCHI.dotColor} 50% 100%)` }}
-          />
-          ambos comeram
+          <span className="legend__swatch" style={{ background: ALL_CATS_GRADIENT }} />
+          {t("week.legend.both")}
         </span>
         <span className="legend__item">
-          <span className="legend__swatch" style={{ background: ZUKO.dotColor }} />
-          só um
+          <span className="legend__swatch" style={{ background: CATS[0].dotColor }} />
+          {t("week.legend.one")}
         </span>
         <span className="legend__item">
           <span className="legend__swatch" style={{ background: "var(--pill-missed)" }} />
-          falhou
+          {t("week.legend.missed")}
         </span>
         <span className="legend__item">
           <span className="legend__swatch" style={{ background: "var(--pill-unknown)" }} />
-          sem dados
+          {t("week.legend.unknown")}
         </span>
       </div>
     </div>

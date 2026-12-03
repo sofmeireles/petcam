@@ -1,8 +1,10 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import StatusBanner from "./components/StatusBanner";
+import { useT } from "./i18n";
 
 export default function App() {
   const { pathname } = useLocation();
+  const { t } = useT();
   const isDetail = pathname.startsWith("/meal/") || pathname === "/settings";
 
   return (
@@ -14,10 +16,10 @@ export default function App() {
       {!isDetail && (
         <nav className="tab-bar">
           <NavLink to="/" end className={({ isActive }) => (isActive ? "active" : "")}>
-            HOJE
+            {t("nav.today")}
           </NavLink>
           <NavLink to="/history" className={({ isActive }) => (isActive ? "active" : "")}>
-            HISTÓRICO
+            {t("nav.history")}
           </NavLink>
         </nav>
       )}

@@ -4,11 +4,10 @@ import CatAvatar from "../components/CatAvatar";
 import Lightbox from "../components/Lightbox";
 import Snapshot from "../components/Snapshot";
 import { getMealsForDate, saveOverride, deleteOverride } from "../api";
-import { plateLabel, formatDate } from "../labels";
+import { useT } from "../i18n";
+import { BOWLS, catSubtitle, formatDate, plateLabel } from "../labels";
 import { badgeText, catRows } from "../mealState";
 import useMinuteTick from "../useMinuteTick";
-
-const BOWLS = ["left_bowl", "right_bowl"];
 
 // catRows(meal) already gives one row per known cat (CATS order) with the currently-derived
 // ate/bowl — the override form just needs a mutable copy of that to start from, so only what's
@@ -37,17 +36,13 @@ function downloadAll(urls) {
   });
 }
 
-function catSubtitle(cat) {
-  if (!cat.ate) return "ainda não comeu";
-  if (cat.mismatch) return `trocou! comeu no ${plateLabel(cat.bowl)}`;
-  return `${plateLabel(cat.bowl)} · o dele`;
-}
-
 export default function MealDetail() {
   const { date, time } = useParams();
   const navigate = useNavigate();
-  const [meals, setMeals] = useState(null);
-  const [error, setError] = useState(null);
+  const { t, locale } = useT();
+  // Tagged with the date it was fetched for, so a route change to another date shows "loading"
+  // straight away (derived below) instead of resetting state from inside the effect.
+  const [loaded, setLoaded] = useState({ date: null, meals: null, error: null });
   const [lightbox, setLightbox] = useState(null); // { event, catName }
   useMinuteTick();
 
@@ -58,20 +53,27 @@ export default function MealDetail() {
   const [overrideError, setOverrideError] = useState(null);
 
   useEffect(() => {
-    setMeals(null);
-    setError(null);
+    let cancelled = false;
     getMealsForDate(date)
-      .then((data) => setMeals(data.meals))
-      .catch((err) => setError(err.message));
+      .then((data) => {
+        if (!cancelled) setLoaded({ date, meals: data.meals, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) setLoaded({ date, meals: null, error: err.message });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [date]);
 
-  if (error) return <p className="error">Não consegui carregar esta refeição.</p>;
-  if (!meals) return <p className="loading">A carregar…</p>;
+  const current = loaded.date === date ? loaded : null;
+  if (current?.error) return <p className="error">{t("detail.error")}</p>;
+  if (!current?.meals) return <p className="loading">{t("common.loading")}</p>;
 
-  const meal = meals.find((m) => m.time === time);
-  if (!meal) return <p className="error">Refeição não encontrada.</p>;
+  const meal = current.meals.find((m) => m.time === time);
+  if (!meal) return <p className="error">{t("detail.notFound")}</p>;
 
-  const badge = badgeText(meal);
+  const badge = badgeText(meal, t);
   const cats = catRows(meal);
   const unidentifiedEvents = (meal.events || []).filter((e) => !e.estimated_cat);
 
@@ -93,7 +95,7 @@ export default function MealDetail() {
   // Swaps the freshly (un)corrected meal straight into local state — the API always returns
   // the recomputed slot (see Api::OverridesController#recomputed_meal), so no refetch needed.
   function applyUpdatedMeal(updated) {
-    setMeals((ms) => ms.map((m) => (m.time === updated.time ? updated : m)));
+    setLoaded((l) => ({ ...l, meals: l.meals.map((m) => (m.time === updated.time ? updated : m)) }));
   }
 
   async function submitOverride() {
@@ -127,12 +129,12 @@ export default function MealDetail() {
   return (
     <section className="screen detail">
       <div className="detail__header">
-        <button type="button" className="back-btn" onClick={() => navigate(-1)} aria-label="Voltar">
+        <button type="button" className="back-btn" onClick={() => navigate(-1)} aria-label={t("common.back")}>
           ←
         </button>
         <div className="detail__heading">
           <span className="detail__time">{meal.time}</span>
-          <span className="detail__date">{formatDate(meal.date)}</span>
+          <span className="detail__date">{formatDate(meal.date, locale)}</span>
         </div>
       </div>
 
@@ -140,16 +142,16 @@ export default function MealDetail() {
 
       {meal.manual_override && !editingOverride && (
         <div className="override-banner">
-          <span>corrigido à mão{meal.override_note ? ` · ${meal.override_note}` : ""}</span>
+          <span>{t("detail.overridden")}{meal.override_note ? ` · ${meal.override_note}` : ""}</span>
           <button type="button" className="override-banner__revert" onClick={revertOverride} disabled={overrideSaving}>
-            reverter
+            {t("detail.revert")}
           </button>
         </div>
       )}
 
       {!editingOverride && (
         <button type="button" className="override-edit-btn" onClick={startOverrideEdit} disabled={overrideSaving}>
-          {meal.manual_override ? "editar correção" : "não foi bem assim? corrigir à mão"}
+          {meal.manual_override ? t("detail.editOverride") : t("detail.startOverride")}
         </button>
       )}
 
@@ -159,7 +161,7 @@ export default function MealDetail() {
             <div className="override-form__row" key={row.apiValue}>
               <label className="override-form__ate">
                 <input type="checkbox" checked={row.ate} onChange={(e) => updateOverrideRow(i, { ate: e.target.checked })} />
-                {row.name} comeu
+                {t("detail.catAte", { name: row.name })}
               </label>
               {row.ate && (
                 <select
@@ -167,8 +169,11 @@ export default function MealDetail() {
                   value={row.bowl}
                   onChange={(e) => updateOverrideRow(i, { bowl: e.target.value })}
                 >
-                  <option value="left_bowl">prato esquerdo</option>
-                  <option value="right_bowl">prato direito</option>
+                  {BOWLS.map((bowl) => (
+                    <option key={bowl} value={bowl}>
+                      {plateLabel(bowl, t)}
+                    </option>
+                  ))}
                 </select>
               )}
             </div>
@@ -176,17 +181,17 @@ export default function MealDetail() {
           <input
             type="text"
             className="override-form__note"
-            placeholder="nota (opcional)"
+            placeholder={t("common.notePlaceholder")}
             value={overrideNote}
             onChange={(e) => setOverrideNote(e.target.value)}
           />
           {overrideError && <p className="error">{overrideError}</p>}
           <div className="override-form__actions">
             <button type="button" className="save-btn" onClick={submitOverride} disabled={overrideSaving}>
-              {overrideSaving ? "a guardar…" : "guardar correção"}
+              {overrideSaving ? t("common.saving") : t("detail.saveOverride")}
             </button>
             <button type="button" className="cancel-btn" onClick={() => setEditingOverride(false)} disabled={overrideSaving}>
-              cancelar
+              {t("detail.cancel")}
             </button>
           </div>
         </div>
@@ -206,7 +211,7 @@ export default function MealDetail() {
                   {cat.name}
                 </span>
                 <span className={cat.mismatch ? "cat-section__subtitle cat-section__subtitle--mismatch" : "cat-section__subtitle"}>
-                  {catSubtitle(cat)}
+                  {catSubtitle(cat, t)}
                 </span>
               </div>
             </div>
@@ -221,7 +226,7 @@ export default function MealDetail() {
                       key={event.event_id}
                       onClick={() => openLightbox(event, cat.name)}
                     >
-                      <Snapshot src={event.snapshot_url} alt={`foto · ${cat.name}`} />
+                      <Snapshot src={event.snapshot_url} alt={t("photo.alt", { name: cat.name })} />
                       <span className="photo-thumb__play" />
                     </button>
                   ))}
@@ -232,12 +237,12 @@ export default function MealDetail() {
                   style={{ background: `linear-gradient(135deg, oklch(64% 0.19 ${cat.hue}), oklch(52% 0.19 ${cat.hue}))` }}
                   onClick={() => downloadAll(catEvents.map((e) => e.snapshot_url))}
                 >
-                  ↓ Descarregar fotos do {cat.name}
+                  {t("detail.downloadPhotos", { name: cat.name })}
                 </button>
               </>
             )}
             {showExpiredNote && (
-              <div className="expired-note">Vídeo já não disponível — gravações guardadas só 7 dias.</div>
+              <div className="expired-note">{t("detail.mediaExpired")}</div>
             )}
           </div>
         );
@@ -246,7 +251,7 @@ export default function MealDetail() {
       {unidentifiedEvents.length > 0 && !meal.media_expired && (
         <div className="cat-section">
           <div className="cat-section__text">
-            <span className="cat-section__subtitle">fotos sem gato identificado</span>
+            <span className="cat-section__subtitle">{t("detail.unidentifiedPhotos")}</span>
           </div>
           <div className="photo-grid">
             {unidentifiedEvents.map((event) => (
@@ -256,7 +261,7 @@ export default function MealDetail() {
                 key={event.event_id}
                 onClick={() => openLightbox(event, "?")}
               >
-                <Snapshot src={event.snapshot_url} alt="foto · gato não identificado" />
+                <Snapshot src={event.snapshot_url} alt={t("photo.altUnidentified")} />
                 <span className="photo-thumb__play" />
               </button>
             ))}
