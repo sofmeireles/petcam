@@ -23,28 +23,18 @@ cameras:
   feeder:
     ffmpeg:
       inputs:
-        # --- Tapo C100/C200 (see README > "Enabling RTSP on a Tapo camera") ---
-        # stream2 (640x360) for detection, stream1 (1080p) for recording.
-        - path: rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream2
+        # Read through go2rtc (see the go2rtc section at the bottom), so the camera only sees
+        # one connection per stream — Tapo cameras allow very few — however many clients
+        # (Frigate, the PWA's live view) are watching.
+        - path: rtsp://127.0.0.1:8554/feeder
+          input_args: preset-rtsp-restream
           roles:
             - detect
-        - path: rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream1
+        - path: rtsp://127.0.0.1:8554/feeder_hd
+          input_args: preset-rtsp-restream
           roles:
             - record
 
-        # --- Or an Android phone running "IP Webcam", for testing ---
-        # (see README > "Testing with a phone"). Use the IP:port the app shows.
-        # - path: rtsp://192.168.1.50:8080/h264_ulaw.sdp
-        #   input_args: preset-rtsp-generic
-        #   roles:
-        #     - detect
-        #     - record
-        # If its RTSP stream is unstable, MJPEG over HTTP instead:
-        # - path: http://192.168.1.50:8080/video
-        #   input_args: preset-http-mjpeg
-        #   roles:
-        #     - detect
-        #     - record
 
     detect:
       enabled: true
@@ -118,5 +108,16 @@ cameras:
       bounding_box: false
       retain:
         default: 7
+
+# The camera's streams. Tapo C100/C200: stream2 is low-res (detection + the PWA's live view),
+# stream1 is full-res (recordings) — see README > "Enabling RTSP on a Tapo camera".
+# Testing with an Android phone running "IP Webcam" instead? Point both at the URL the app
+# shows, e.g. rtsp://192.168.1.50:8080/h264_ulaw.sdp (see README > "Testing with a phone").
+go2rtc:
+  streams:
+    feeder:
+      - rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream2
+    feeder_hd:
+      - rtsp://feeder:{FRIGATE_RTSP_PASSWORD}@192.168.1.60:554/stream1
 
 version: 0.17-0

@@ -4,6 +4,7 @@
 export default {
   "nav.today": "TODAY",
   "nav.history": "HISTORY",
+  "nav.live": "LIVE",
 
   "common.loading": "Loading…",
   "common.back": "Back",
@@ -19,6 +20,15 @@ export default {
   "status.cameraDown": "camera/Frigate unreachable",
 
   "today.title": "TODAY",
+
+  "live.title": "LIVE",
+  "live.badge": "LIVE",
+  "live.alt": "Live view of the feeder",
+  "live.unavailable": "The camera isn't available right now.",
+  "live.reconnecting": "reconnecting…",
+  "live.overlay": "show bowl zones and detections",
+  "live.openCameraApp": "Open in the Tapo app ↗",
+
   "today.error": "Couldn't load today's meals.",
 
   "history.title": "HISTORY",

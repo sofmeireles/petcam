@@ -3,6 +3,7 @@
 export default {
   "nav.today": "HOJE",
   "nav.history": "HISTÓRICO",
+  "nav.live": "AO VIVO",
 
   "common.loading": "A carregar…",
   "common.back": "Voltar",
@@ -18,6 +19,15 @@ export default {
   "status.cameraDown": "câmara/Frigate inacessível",
 
   "today.title": "HOJE",
+
+  "live.title": "AO VIVO",
+  "live.badge": "AO VIVO",
+  "live.alt": "Imagem em direto do alimentador",
+  "live.unavailable": "A câmara não está disponível agora.",
+  "live.reconnecting": "a religar…",
+  "live.overlay": "mostrar zonas dos pratos e deteções",
+  "live.openCameraApp": "Abrir na app Tapo ↗",
+
   "today.error": "Não consegui carregar as refeições de hoje.",
 
   "history.title": "HISTÓRICO",

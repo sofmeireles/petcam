@@ -21,6 +21,9 @@ export default function App() {
           <NavLink to="/history" className={({ isActive }) => (isActive ? "active" : "")}>
             {t("nav.history")}
           </NavLink>
+          <NavLink to="/live" className={({ isActive }) => (isActive ? "active" : "")}>
+            {t("nav.live")}
+          </NavLink>
         </nav>
       )}
     </div>

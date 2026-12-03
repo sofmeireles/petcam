@@ -12,7 +12,8 @@ Everything runs locally: no cloud, no subscriptions.
   apart by fur color (or brightness, under night-time infrared) and writes a meal history.
 - **`api/`** is a small Rails API over that history, plus the feeding schedule, manual
   corrections and push subscriptions.
-- **`web/`** is a React PWA (English and Portuguese) to install on your phone.
+- **`web/`** is a React PWA (English and Portuguese) to install on your phone, with a live
+  view of the camera.
 
 The cat identification is deliberately simple: it assumes **two cats that look different**
 (one dark, one light/orange) and that each is trained to eat from its own bowl. The
@@ -35,8 +36,9 @@ phone (Tailscale) ──HTTPS──▶ tailscale serve ──▶ 127.0.0.1:8080
                                               web (nginx)
                                                ├── /                → React PWA
                                                ├── /api/*           → api (Rails)
-                                               └── /media/frigate/* → Frigate, event
-                                                                      snapshot/clip URLs only
+                                               └── /media/frigate/* → Frigate: event snapshots/
+                                                                      clips, the latest frame and
+                                                                      the live video stream only
 ```
 
 All state is a handful of JSON files in `data/` — there is no database:
@@ -158,8 +160,10 @@ is off by default and needs its own account, separate from your TP-Link cloud lo
 1. In the **Tapo** app: camera → ⚙ → **Advanced Settings** → **Camera Account**. Create a
    username (`feeder` in the example config) and password. The password goes in `.env` as
    `FRIGATE_RTSP_PASSWORD`.
-2. Give the camera a fixed IP (a DHCP reservation on your router) and put it in
-   `config/config.yml`. `stream1` is 1080p (recording), `stream2` is low-res (detection).
+2. Give the camera a fixed IP (a DHCP reservation on your router) and put it in the
+   `go2rtc` section of `config/config.yml`. `stream1` is full-res (recordings), `stream2`
+   is low-res (detection and the live view). Frigate reads both through go2rtc, so the
+   camera only ever sees one connection per stream.
 3. Night vision switches on by itself. The image turns monochrome, which the meal report
    handles (see [Calibrating color detection](#calibrating-color-detection)).
 
@@ -167,8 +171,8 @@ is off by default and needs its own account, separate from your TP-Link cloud lo
 
 The Android app **IP Webcam** works as a stand-in camera. Pick a modest resolution
 (640x480), keep the screen on and disable battery optimization for the app, tap
-**Start server**, then use the commented-out phone input in `config/config.yml` with the IP
-the app shows. A phone has no infrared, so this only tests the pipeline, not the night-time
+**Start server**, then put the URL the app shows in the `go2rtc` streams of
+`config/config.yml` (see the comment there). A phone has no infrared, so this only tests the pipeline, not the night-time
 thresholds.
 
 ## Calibration
@@ -231,7 +235,8 @@ This is built for a single household and assumes everyone on your tailnet is tru
   corrections and push subscriptions. Don't expose port 8080 or use Tailscale Funnel.
 - **Frigate's internal API (port 5000) has no authentication** and is never published. Only
   the meal report, Rails and nginx reach it, over the compose network. nginx forwards just
-  two URL shapes to it (an event's `snapshot.jpg` and `clip.mp4`).
+  a fixed set of URLs to it: an event's `snapshot.jpg` and `clip.mp4`, the camera's latest
+  frame, and the live video websocket, pinned to the feeder's low-res stream.
 - `/api/internal/*` (used by the meal report) is refused by nginx, so it's only reachable
   from inside the compose network.
 - Push subscriptions are only accepted for known browser push services, so the API can't be
@@ -279,7 +284,6 @@ CI runs all of these on every push and pull request.
 
 ## Ideas
 
-- Live view in the PWA (proxying Frigate's go2rtc/WebRTC the way snapshots are proxied).
 - A small SQLite store instead of `meals.json` if long-term stats are ever needed.
 - A custom-trained detection model if `cat` detection is weak under infrared.
 
