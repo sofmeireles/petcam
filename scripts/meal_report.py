@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """
-meal_report.py — cross-references Frigate's "cat" events with the fixed meal times and
-tries to figure out which cat ate from which bowl, based on the color/brightness of the
-event snapshot.
+meal_report.py — cross-references Frigate's "cat" events with the feeding schedule and
+works out which cat ate from which bowl, based on the color/brightness of each event's
+snapshot.
 
 Runs inside the Frigate container, which already ships opencv and numpy:
 
+    docker exec frigate python3 /scripts/meal_report.py                  # today
     docker exec frigate python3 /scripts/meal_report.py --day 2026-09-03
 
-(without --day, defaults to today). See README for more examples and for calibrating
-the thresholds below.
+See the README for scheduling it with cron and for calibrating the thresholds below.
 """
 
 import argparse
+import fcntl
 import json
 import os
+import sys
+import tempfile
+import time
 import urllib.request
 from datetime import datetime, timedelta
 
@@ -22,104 +26,69 @@ import cv2
 import numpy as np
 
 # ---------------------------------------------------------------------------
-# CONFIG — adjust here, no need to touch the rest of the script.
+# CONFIG
 # ---------------------------------------------------------------------------
 
-# Meal times are no longer a hardcoded constant here — see load_schedule()/effective_times_for()
-# below, which read the same config/schedule.json the Rails app's Settings page writes to
-# (see api/app/models/schedule_repository.rb). Editing the schedule from the app takes effect
-# on this script's very next run, no restart needed.
-
-# How many minutes before/after the fixed time still count as that meal.
-# Cats don't eat on the dot, but neighboring meals shouldn't bleed into each other either.
+# How many minutes before/after a scheduled time still count as that meal.
 WINDOW_MINUTES = 45
 
-# Minimum accumulated weight (duration_s * confidence, summed across every event that shares
-# the same cat+bowl combo) for a pair to count as an actual "diner" of that meal. Filters out
-# noise from a single brief/low-confidence sighting being promoted into "this cat also ate" —
-# calibrate alongside the color thresholds below if it feels too strict/loose.
-#
-# Lowered from 3.0 on 2026-09-03: a genuine, visually-confirmed 7s meal from the black cat
-# (right_bowl, confidence 0.27 -> weight 1.89) was being dropped. At the confidence levels IR
-# mode actually produces for the black cat near the IR_BRIGHTNESS_THRESHOLD boundary (~0.15-0.3),
-# 3.0 effectively demanded 10-20s of dwell time, which doesn't match how fast this cat eats. 1.5
-# was picked because every other (cat, bowl) pair seen so far lands either well below (<1.3, real
-# pass-throughs) or well above (>3, real meals) — nothing else sits in the 1.5-3.0 gap yet.
+# Minimum accumulated weight (duration_s * confidence, summed over every event with the same
+# cat+bowl pair) for that pair to count as a "diner" of the meal. Filters out a single brief,
+# low-confidence sighting. Real meals seen so far land above 3, pass-throughs below 1.3.
 MIN_DINER_WEIGHT = 1.5
 
-# Where to reach the Frigate API. Inside the container (docker exec) this is always
-# localhost:5000 — the internal, unauthenticated port, reachable only from inside the
-# container's own network namespace (it is deliberately NOT published to the host, see
-# docker-compose.yml). This has nothing to do with the authenticated port 8971 used for
-# the UI/app on the LAN.
+# Frigate's internal, unauthenticated API. Only reachable from inside the compose network —
+# port 5000 is deliberately not published to the host (see docker-compose.yml).
 FRIGATE_URL = os.environ.get("FRIGATE_URL", "http://localhost:5000")
 CAMERA = "feeder"
-LABEL = "cat"  # label configured in config.yml (objects.track)
+LABEL = "cat"
 
 # Zone names, matching config/config.yml.
 LEFT_BOWL = "left_bowl"
 RIGHT_BOWL = "right_bowl"
 
-# Trained pattern (used as a "prior" and to flag mismatches in the report).
+# Which cat is trained to eat from which bowl. Used to flag mismatches.
+# Keep in sync with api/app/models/cat_constants.rb and web/src/cats.js.
 EXPECTED_CAT = {
     LEFT_BOWL: "orange/white",
     RIGHT_BOWL: "black",
 }
 
-# Where the meal history (JSON) accumulates, ready to be read by a future app.
-# Default path is what docker-compose mounts at /data.
 HISTORY_JSON = os.environ.get("MEAL_HISTORY_JSON", "/data/meals.json")
-
-# The feeding schedule — see load_schedule()/effective_times_for() below. Written by the
-# Rails app (Settings page); default path is what docker-compose mounts at /config, same
-# volume this script's own container already has read-write.
-SCHEDULE_JSON = os.environ.get("SCHEDULE_JSON", "/config/schedule.json")
-
-# Manual corrections to a meal's outcome — see load_overrides()/apply_override() below.
-# Written by the Rails app (MealDetail's "corrigir à mão"), read fresh on every run so a
-# correction sticks across every future tick instead of being silently reverted (the whole
-# reason this file exists — see main()).
+# Written by the Rails app (Settings page and manual corrections); read fresh on every run.
+SCHEDULE_JSON = os.environ.get("SCHEDULE_JSON", "/data/schedule.json")
 OVERRIDES_JSON = os.environ.get("OVERRIDES_JSON", "/data/overrides.json")
+# Timestamps of runs where the camera was streaming — see has_camera_coverage().
+HEARTBEATS_JSON = os.environ.get("HEARTBEATS_JSON", "/data/camera_heartbeats.json")
+HEARTBEAT_RETENTION_DAYS = 30
+# How long after a window closes a heartbeat still vouches for it (cron runs every 15 min).
+HEARTBEAT_SLACK = timedelta(minutes=20)
 
-# Where Rails is reachable from inside this container, to POST a missed-meal notification —
-# see notify_missed_meal() below and api/app/controllers/api/internal/notifications_controller.rb.
+# Rails, for missed-meal push notifications (it holds the VAPID keys).
 API_URL = os.environ.get("API_URL", "http://api:80")
 
-# --- Color classification thresholds (HSV, 0-255 for S and V, 0-179 for H in OpenCV) ---
-# These are starting points — calibrate with scripts/calibrate.py using real snapshots of
-# your own cats (see README > "Calibrating color detection").
+# --- Color classification thresholds (HSV: H is 0-179, S and V are 0-255 in OpenCV) ---
+# Starting points — calibrate against your own cats with scripts/calibrate.py
+# (see README > "Calibrating color detection").
 
-# If the crop's saturation signal (see saturation_signal() below) is below this, the camera
-# is assumed to be in infrared mode (monochrome image) and classification switches to
-# brightness-based.
+# Below this saturation signal the camera is assumed to be in infrared (monochrome) mode and
+# classification switches to brightness.
 MIN_COLOR_SATURATION = 40
 
-# Percentile used to summarize a crop's saturation (see saturation_signal()). Found
-# 2026-09-07, after the camera swap: a plain median (or mean) is computed over the *whole*
-# detector box, and a loose box often includes a lot of low-saturation background (light
-# tile floor) — enough of it that the median stayed below MIN_COLOR_SATURATION even for a
-# clear, full-color daylight photo of the orange/white cat, silently routing it through the
-# IR/brightness path instead of the intended hue-based one. A high percentile instead asks
-# "is there a meaningfully-sized patch of real color anywhere in this crop", which survives
-# a background-heavy box as long as the cat itself (not necessarily most of the box) is
-# clearly colored.
+# Percentile used to summarize a crop's saturation. A median is dragged down by the
+# low-saturation background a loose detector box includes; a high percentile instead asks
+# "is there a decent patch of real color anywhere in the crop".
 SATURATION_PERCENTILE = 90
 
-# --- IR mode (black & white) ---
-# Orange/white fur reflects a lot of infrared and comes out bright; black fur absorbs it
-# and comes out dark. IR_BRIGHTNESS_THRESHOLD is the cutoff in V (0-255).
-# Calibrated 2026-09-03 with scripts/calibrate.py against confirmed crops (visually checked
-# against the raw snapshot): the black cat sits at ~95-112 average brightness (a loose
-# detector box around it still drags in some bright floor/wood), the orange/white cat at
-# ~142-157 — 110 sat right in between and was tipping close black-cat crops the wrong way.
+# IR mode: light fur reflects infrared and comes out bright, black fur comes out dark.
+# Cutoff on average V. Measured: black cat ~95-112, orange/white ~142-157.
 IR_BRIGHTNESS_THRESHOLD = 130
 
-# --- Color mode (daytime) ---
-# Hue range (0-179 in OpenCV) considered "orange".
+# Color mode (daytime).
 ORANGE_HUE_MIN = 5
 ORANGE_HUE_MAX = 30
-ORANGE_SAT_MIN = 60  # minimum saturation to count as orange (avoids confusing it with beige/wood)
-BLACK_MAX_V = 70  # in color mode, dark pixels (regardless of hue) count as "black"
+ORANGE_SAT_MIN = 60  # below this it's beige/wood rather than orange fur
+BLACK_MAX_V = 70  # dark pixels (any hue) count as "black"
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +96,6 @@ BLACK_MAX_V = 70  # in color mode, dark pixels (regardless of hue) count as "bla
 # ---------------------------------------------------------------------------
 
 def fetch_json(url):
-    """Plain GET via urllib — no extra dependencies needed, the internal port has no auth."""
     with urllib.request.urlopen(url, timeout=10) as resp:
         return json.loads(resp.read())
 
@@ -139,64 +107,84 @@ def fetch_bytes(url):
 
 def get_events(start_epoch, end_epoch):
     """
-    Fetches events from Frigate in a time window and filters in Python (camera, label,
-    has_snapshot). Filtering here instead of relying on API query params avoids breaking
-    the script if those parameter names change in a future Frigate update — only the JSON
-    response shape needs to stay stable.
+    Cat events with a snapshot in the window. Filtered in Python rather than with query
+    params so a renamed param in a future Frigate release can't silently break it.
     """
     url = f"{FRIGATE_URL}/api/events?after={int(start_epoch)}&before={int(end_epoch)}&limit=500"
-    events = fetch_json(url)
     return [
-        e for e in events
+        e for e in fetch_json(url)
         if e.get("camera") == CAMERA
         and e.get("label") == LABEL
         and e.get("has_snapshot")
     ]
 
 
-def has_camera_coverage(start_epoch, end_epoch):
-    """
-    Whether Frigate has ANY recording segments for CAMERA overlapping the window.
-
-    An empty events list means two very different things: "checked, nobody showed up" and
-    "the camera wasn't even running yet" (e.g. a meal window before Frigate was started/
-    deployed, or a stretch it was down). This script has no business reporting "ate: false"
-    for the second case — see analyze_meal, which skips writing history for a no-events
-    result when this comes back False, leaving the slot absent so the API/app report it as
-    "unknown" instead of a confident miss.
-    """
-    url = f"{FRIGATE_URL}/api/{CAMERA}/recordings?after={int(start_epoch)}&before={int(end_epoch)}"
+def camera_is_streaming():
     try:
-        segments = fetch_json(url)
+        stats = fetch_json(f"{FRIGATE_URL}/api/stats")
     except Exception:
-        # Can't even ask Frigate — don't claim to know either way.
         return False
-    return bool(segments)
+    camera = (stats.get("cameras") or {}).get(CAMERA) or {}
+    return (camera.get("camera_fps") or 0) > 0
+
+
+def load_heartbeats(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return [float(t) for t in json.load(f)]
+    except FileNotFoundError:
+        return []
+    except (ValueError, TypeError) as err:
+        print(f"warning: ignoring unreadable {path}: {err}", file=sys.stderr)
+        return []
+
+
+def record_heartbeat(path, now):
+    """Appends `now` to the heartbeat log if the camera is streaming right now."""
+    if not camera_is_streaming():
+        return
+    cutoff = now.timestamp() - HEARTBEAT_RETENTION_DAYS * 86400
+    beats = [t for t in load_heartbeats(path) if t >= cutoff]
+    beats.append(now.timestamp())
+    write_json_atomic(path, beats, indent=None)
+
+
+def has_camera_coverage(start, end, heartbeats):
+    """
+    Whether the camera was actually watching during the window. An empty event list means
+    either "nobody showed up" or "the camera was down" — only the first is a missed meal.
+
+    Frigate only records around detections, so recording segments can't answer this for a
+    window where nothing happened. Instead every run of this script logs a heartbeat while
+    the camera is streaming; a heartbeat during (or shortly after) the window counts as
+    coverage. Recording segments are still accepted as evidence, for windows that predate
+    the heartbeat log.
+    """
+    lo, hi = start.timestamp(), (end + HEARTBEAT_SLACK).timestamp()
+    if any(lo <= t <= hi for t in heartbeats):
+        return True
+    url = f"{FRIGATE_URL}/api/{CAMERA}/recordings?after={int(start.timestamp())}&before={int(end.timestamp())}"
+    try:
+        return bool(fetch_json(url))
+    except Exception:
+        return False
 
 
 def get_snapshot(event):
     """
-    Snapshot for the event, cropped locally to the tracked object's bounding box.
+    The event's snapshot, cropped locally to the detector's bounding box.
 
-    Frigate's own crop/bbox/height query params on this endpoint only take effect while the
-    event is still in progress (see the route's docstring in frigate/api/media.py) — by the
-    time this script runs (well after the meal, on a schedule), the event has already ended
-    and Frigate just returns the full, unmodified frame straight from disk, ignoring those
-    params entirely. That silently defeated the color classifier: with two cats sharing the
-    same scene, "the crop" was actually the whole kitchen floor for both of them, so their
-    stats came out nearly identical. Cropping ourselves from event["data"]["box"] (the
-    detector's normalized [x, y, w, h] for the object, 0-1) is what actually isolates the cat.
+    Frigate ignores its own crop/bbox params once an event has ended (which it always has by
+    the time this runs), so without cropping here both cats' "crops" would be the whole floor.
     """
-    url = f"{FRIGATE_URL}/api/events/{event['id']}/snapshot.jpg?bbox=0"
-    data = fetch_bytes(url)
-    arr = np.frombuffer(data, dtype=np.uint8)
-    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    data = fetch_bytes(f"{FRIGATE_URL}/api/events/{event['id']}/snapshot.jpg?bbox=0")
+    img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return None
 
-    box = (event.get("data") or {}).get("box")
+    box = (event.get("data") or {}).get("box")  # normalized [x, y, w, h]
     if not box or len(box) != 4:
-        return img  # no box data (e.g. still-tracked event) — fall back to the full frame
+        return img
 
     height, width = img.shape[:2]
     x, y, w, h = box
@@ -212,26 +200,18 @@ def get_snapshot(event):
 # ---------------------------------------------------------------------------
 
 def saturation_signal(s):
-    """
-    Summarizes a crop's HSV saturation channel into the single number that decides IR vs.
-    color mode below. A high percentile rather than the median/mean — see
-    SATURATION_PERCENTILE's comment for why (a loose detector box often includes a lot of
-    low-saturation background, which a whole-crop average lets dominate the reading).
-    """
     return float(np.percentile(s, SATURATION_PERCENTILE))
 
 
 def classify_cat(img_bgr):
     """
-    Returns (cat, confidence, mode) for a BGR crop of the cat.
+    Returns (cat, confidence, mode) for a BGR crop of a cat:
+    - cat: "orange/white" or "black"
+    - confidence: margin between the two hypotheses, 0 (tie) to 1
+    - mode: "ir" or "color", depending on whether the image looked monochrome
 
-    - "orange/white" or "black" as the identification.
-    - confidence in [0, 1] — margin between the two hypotheses (0 = complete tie).
-    - mode "ir" or "color", depending on whether the image was considered monochrome.
-
-    At night the camera switches to infrared and the image turns black & white — there's
-    no hue left to tell the cats apart, so the criterion switches to brightness: light fur
-    (orange/white) reflects more IR than black fur.
+    At night the camera switches to infrared and there's no hue left, so the criterion
+    becomes brightness: light fur reflects more IR than black fur.
     """
     if img_bgr is None or img_bgr.size == 0:
         return None, 0.0, "unknown"
@@ -240,20 +220,15 @@ def classify_cat(img_bgr):
     h, s, v = cv2.split(hsv)
 
     if saturation_signal(s) < MIN_COLOR_SATURATION:
-        # --- infrared mode: decide by average brightness ---
         avg_brightness = float(np.mean(v))
         diff = abs(avg_brightness - IR_BRIGHTNESS_THRESHOLD)
         confidence = min(diff / IR_BRIGHTNESS_THRESHOLD, 1.0)
         cat = "orange/white" if avg_brightness >= IR_BRIGHTNESS_THRESHOLD else "black"
         return cat, confidence, "ir"
 
-    # --- color mode: compares the fraction of "orange/white" vs "black" pixels ---
-    orange_mask = (
-        (h >= ORANGE_HUE_MIN) & (h <= ORANGE_HUE_MAX) & (s >= ORANGE_SAT_MIN)
-    )
-    # "white" is counted separately: low saturation but high brightness (not to be confused
-    # with IR mode — we already know there's color elsewhere in the image, so genuine white
-    # is reliable here)
+    orange_mask = (h >= ORANGE_HUE_MIN) & (h <= ORANGE_HUE_MAX) & (s >= ORANGE_SAT_MIN)
+    # White is low saturation + high brightness. Safe to trust here: we already know the
+    # image has color, so this isn't IR.
     white_mask = (s < MIN_COLOR_SATURATION) & (v > 180)
     black_mask = v <= BLACK_MAX_V
 
@@ -267,11 +242,7 @@ def classify_cat(img_bgr):
 
 
 def event_zone(event):
-    """
-    Picks the relevant zone for the event. An event may pass through more than one zone
-    (e.g. the cat walks across the feeder) — the first bowl zone found wins, matching what
-    the UI also treats as the primary reference.
-    """
+    """The first bowl zone the event passed through, if any."""
     zones = event.get("zones") or []
     for z in (LEFT_BOWL, RIGHT_BOWL):
         if z in zones:
@@ -286,196 +257,168 @@ def event_zone(event):
 def meal_window(day, time_str):
     hour, minute = map(int, time_str.split(":"))
     center = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    start = center - timedelta(minutes=WINDOW_MINUTES)
-    end = center + timedelta(minutes=WINDOW_MINUTES)
-    return center, start, end
+    return center, center - timedelta(minutes=WINDOW_MINUTES), center + timedelta(minutes=WINDOW_MINUTES)
 
 
-def analyze_meal(center, start, end):
-    """
-    Fetches the window's events, classifies each one, and aggregates into per-(cat, bowl)
-    "diners" — every pair whose accumulated weight (duration * confidence, summed across every
-    event sharing that same cat+bowl combo) crosses MIN_DINER_WEIGHT counts as a diner. This
-    matters because both cats can eat in the same window: picking a single "winner" cat and a
-    single "winner" bowl independently (voting on each separately) can silently drop one cat's
-    meal — e.g. if the black cat eats 60s at the right bowl and the orange/white eats 40s at the
-    left bowl at the same time, an independent vote on cat and on bowl only ever reports one
-    combination, even though both actually happened.
-
-    `cat`/`bowl`/`mismatch` are kept as the top diner by weight, for whatever still expects a
-    single answer (the one-line summary below); `diners` has the full picture and is what
-    should be used to tell "both ate" apart from "one ate twice".
-    """
-    events = get_events(start.timestamp(), end.timestamp())
-
+def classify_events(events):
     details = []
     for event in events:
-        zone = event_zone(event)
         try:
-            img = get_snapshot(event)
-            cat, confidence, mode = classify_cat(img)
+            cat, confidence, mode = classify_cat(get_snapshot(event))
         except Exception as err:
-            # a missing or corrupt snapshot for one event shouldn't take down the whole report
+            # One missing or corrupt snapshot shouldn't take down the whole report.
             cat, confidence, mode = None, 0.0, f"error: {err}"
 
         duration = float(event.get("end_time") or event["start_time"]) - float(event["start_time"])
         details.append({
             "event_id": event["id"],
-            "zone": zone,
+            "zone": event_zone(event),
             "estimated_cat": cat,
             "confidence": round(confidence, 2),
             "mode": mode,
             "duration_s": round(max(duration, 0), 1),
             "score": event.get("top_score") or event.get("score"),
         })
+    return details
 
-    if not details:
-        return {
-            "date": center.strftime("%Y-%m-%d"),
-            "time": center.strftime("%H:%M"),
-            "ate": False,
-            "cat": None,
-            "bowl": None,
-            "mismatch": False,
-            "diners": [],
-            "events": [],
-            # Internal only — stripped in main() before writing to history (see there). No
-            # cat events AND no recording coverage at all means we never actually watched
-            # this meal, so it shouldn't be recorded as a checked "nobody ate".
-            "_no_coverage": not has_camera_coverage(start.timestamp(), end.timestamp()),
-        }
 
-    # "weight" of each event = duration * classification confidence — long, well-classified
-    # events count for more than a quick pass-through or an ambiguous image.
-    def event_weight(d):
-        return (d["duration_s"] or 0.1) * max(d["confidence"], 0.1)
+def event_weight(detail):
+    # Long, well-classified events count for more than a quick pass or an ambiguous image.
+    return (detail["duration_s"] or 0.1) * max(detail["confidence"], 0.1)
 
-    # Only events with BOTH a known cat and a known zone can be attributed to a diner — that's
-    # the pairing that actually matters (see docstring above for why voting on each separately
-    # isn't enough).
-    diner_weights = {}
+
+def find_diners(details):
+    """
+    Every (cat, bowl) pair whose summed weight crosses MIN_DINER_WEIGHT, heaviest first.
+
+    Aggregating per pair, rather than voting on cat and bowl separately, is what lets both
+    cats be reported when they eat in the same window.
+    """
+    weights = {}
     for d in details:
-        cat, bowl = d["estimated_cat"], d["zone"]
-        if cat and bowl:
-            key = (cat, bowl)
-            diner_weights[key] = diner_weights.get(key, 0) + event_weight(d)
+        if d["estimated_cat"] and d["zone"]:
+            key = (d["estimated_cat"], d["zone"])
+            weights[key] = weights.get(key, 0) + event_weight(d)
 
     diners = [
-        {
-            "cat": cat,
-            "bowl": bowl,
-            "weight": round(weight, 1),
-            "mismatch": EXPECTED_CAT.get(bowl) != cat,
-        }
-        for (cat, bowl), weight in diner_weights.items()
+        {"cat": cat, "bowl": bowl, "weight": round(weight, 1), "mismatch": EXPECTED_CAT.get(bowl) != cat}
+        for (cat, bowl), weight in weights.items()
         if weight >= MIN_DINER_WEIGHT
     ]
     diners.sort(key=lambda entry: entry["weight"], reverse=True)
+    return diners
 
+
+def best_guess(details):
+    """
+    Fallback when no event had both a cat and a zone identified: vote on cat and bowl
+    separately from whatever partial signal exists.
+    """
+    cat_weights, bowl_weights = {}, {}
+    for d in details:
+        weight = event_weight(d)
+        if d["estimated_cat"]:
+            cat_weights[d["estimated_cat"]] = cat_weights.get(d["estimated_cat"], 0) + weight
+        if d["zone"]:
+            bowl_weights[d["zone"]] = bowl_weights.get(d["zone"], 0) + weight
+    cat = max(cat_weights, key=cat_weights.get) if cat_weights else None
+    bowl = max(bowl_weights, key=bowl_weights.get) if bowl_weights else None
+    mismatch = cat is not None and bowl is not None and EXPECTED_CAT.get(bowl) != cat
+    return cat, bowl, mismatch
+
+
+def summarize_meal(center, details):
+    """
+    Builds the history record for one meal slot from its classified events. `cat`/`bowl`/
+    `mismatch` describe the top diner; `diners` has every cat that ate.
+    """
+    base = {"date": center.strftime("%Y-%m-%d"), "time": center.strftime("%H:%M"), "events": details}
+    if not details:
+        return {**base, "ate": False, "cat": None, "bowl": None, "mismatch": False, "diners": []}
+
+    diners = find_diners(details)
     if diners:
-        top_cat, top_bowl, top_mismatch = diners[0]["cat"], diners[0]["bowl"], diners[0]["mismatch"]
+        cat, bowl, mismatch = diners[0]["cat"], diners[0]["bowl"], diners[0]["mismatch"]
     else:
-        # Fallback for the edge case where no single event had both cat AND zone confidently
-        # identified (e.g. every zone lookup missed, or every snapshot fetch failed) — best
-        # effort guess from whichever partial signal exists, voting on cat and bowl separately
-        # same as before.
-        cat_weights, bowl_weights = {}, {}
-        for d in details:
-            weight = event_weight(d)
-            if d["estimated_cat"]:
-                cat_weights[d["estimated_cat"]] = cat_weights.get(d["estimated_cat"], 0) + weight
-            if d["zone"]:
-                bowl_weights[d["zone"]] = bowl_weights.get(d["zone"], 0) + weight
-        top_cat = max(cat_weights, key=cat_weights.get) if cat_weights else None
-        top_bowl = max(bowl_weights, key=bowl_weights.get) if bowl_weights else None
-        top_mismatch = (
-            top_cat is not None
-            and top_bowl is not None
-            and EXPECTED_CAT.get(top_bowl) != top_cat
-        )
-
-    return {
-        "date": center.strftime("%Y-%m-%d"),
-        "time": center.strftime("%H:%M"),
-        "ate": True,
-        "cat": top_cat,
-        "bowl": top_bowl,
-        "mismatch": top_mismatch,
-        "diners": diners,
-        "events": details,
-    }
+        cat, bowl, mismatch = best_guess(details)
+    return {**base, "ate": True, "cat": cat, "bowl": bowl, "mismatch": mismatch, "diners": diners}
 
 
 def format_bowl(zone):
-    if zone == LEFT_BOWL:
-        return "left bowl"
-    if zone == RIGHT_BOWL:
-        return "right bowl"
-    return "unknown bowl"
+    return {LEFT_BOWL: "left bowl", RIGHT_BOWL: "right bowl"}.get(zone, "unknown bowl")
 
 
-def print_summary(result):
-    time_str = result["time"]
+def print_summary(result, covered):
+    time_str = f"{result['date']} {result['time']}"
     if not result["ate"]:
-        if result.get("_no_coverage"):
-            print(f"{time_str} — no camera coverage for this window, skipping (not writing history)")
-        else:
+        if covered:
             print(f"{time_str} — NOBODY ate")
+        else:
+            print(f"{time_str} — no camera coverage for this window, skipping")
         return
 
     n_events = len(result["events"])
     total_duration = sum(e["duration_s"] for e in result["events"])
-    modes = {e["mode"] for e in result["events"]}
-    modes_str = "/".join(sorted(modes))
+    modes_str = "/".join(sorted({e["mode"] for e in result["events"]}))
+    stats = f"({n_events} events, {total_duration:.0f}s, mode {modes_str})"
 
     if len(result["diners"]) > 1:
-        # Both cats ate in the same window — list every diner instead of picking one.
         parts = [f"{d['cat']} from the {format_bowl(d['bowl'])}" for d in result["diners"]]
-        warning = (
-            "  ⚠ one of them is different from the trained pattern"
-            if any(d["mismatch"] for d in result["diners"])
-            else ""
-        )
-        print(
-            f"{time_str} — {' AND '.join(parts)} "
-            f"({n_events} events, {total_duration:.0f}s, mode {modes_str}){warning}"
-        )
+        warning = "  ⚠ one of them broke the trained pattern" if any(d["mismatch"] for d in result["diners"]) else ""
+        print(f"{time_str} — {' AND '.join(parts)} {stats}{warning}")
         return
 
     cat = result["cat"] or "unidentified cat"
     bowl = format_bowl(result["bowl"]) if result["bowl"] else "unidentified bowl"
-    warning = "  ⚠ different from the trained pattern" if result["mismatch"] else ""
-    print(
-        f"{time_str} — {cat} ate from the {bowl} "
-        f"({n_events} events, {total_duration:.0f}s, mode {modes_str}){warning}"
-    )
+    warning = "  ⚠ broke the trained pattern" if result["mismatch"] else ""
+    print(f"{time_str} — {cat} ate from the {bowl} {stats}{warning}")
 
 
 # ---------------------------------------------------------------------------
-# JSON history
+# JSON files
 # ---------------------------------------------------------------------------
 
-def load_history(path):
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
-
-
-def save_history(path, history):
+def write_json_atomic(path, data, indent=2):
     """
-    Writes to a temp file in the same directory and atomically renames it into place
-    (os.replace). Without this, a reader (the Rails app, polled every few minutes) could
-    catch the file mid-write and see truncated/invalid JSON — os.replace on the same
-    filesystem is atomic on POSIX, so readers only ever see the old or the new content,
-    never a partial one.
+    Writes to a unique temp file in the same directory, then renames it into place, so
+    readers (the Rails app) only ever see the old or the new content.
     """
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
-    tmp_path = f"{path}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2, sort_keys=True)
-    os.replace(tmp_path, path)
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=indent, sort_keys=True)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
+    except BaseException:
+        os.unlink(tmp_path)
+        raise
+
+
+def load_history(path):
+    """
+    Unlike the other files, a corrupt history is fatal: carrying on would overwrite it
+    with just this run's results.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError as err:
+        sys.exit(f"error: {path} is not valid JSON ({err}); refusing to overwrite it")
+
+
+def load_optional_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except ValueError as err:
+        print(f"warning: ignoring unreadable {path}: {err}", file=sys.stderr)
+        return default
 
 
 # ---------------------------------------------------------------------------
@@ -486,23 +429,15 @@ DEFAULT_SCHEDULE = [{"id": "morning", "time": "07:00"}, {"id": "evening", "time"
 
 
 def load_schedule(path):
-    if not os.path.exists(path):
-        return DEFAULT_SCHEDULE
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f).get("meal_times", DEFAULT_SCHEDULE)
+    return load_optional_json(path, {}).get("meal_times", DEFAULT_SCHEDULE)
 
 
 def effective_times_for(day, schedule):
     """
-    Every distinct "HH:MM" that applies on `day` (a datetime at midnight), sorted. An entry
-    with no "from"/"to" is permanent (applies every day); one with both is a dated, inclusive
-    range (can be a single day) — e.g. "also fed at 22:00 that one night".
+    Every distinct "HH:MM" that applies on `day`, sorted. An entry without "from"/"to"
+    applies every day; one with both applies on that inclusive date range.
 
-    Must match ScheduleRepository#effective_times_for in
-    api/app/models/schedule_repository.rb — the one piece of this feature still duplicated by
-    hand across languages, since it's a small stable algorithm, not data (the data itself now
-    lives in one shared file, config/schedule.json, instead of a MEAL_TIMES constant
-    hardcoded separately in each language).
+    Must match ScheduleRepository#effective_times_for in api/app/models/schedule_repository.rb.
     """
     day_str = day.strftime("%Y-%m-%d")
     times = set()
@@ -514,54 +449,56 @@ def effective_times_for(day, schedule):
     return sorted(times)
 
 
-def load_overrides(path):
-    if not os.path.exists(path):
-        return {}
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+def slots_to_check(day, schedule, include_late_previous_day):
+    """
+    (center, start, end) for every meal window to analyze. In the default "today" mode this
+    also includes yesterday's windows that ran past midnight (e.g. a 23:30 meal), which would
+    otherwise never be finalized.
+    """
+    slots = [meal_window(day, t) for t in effective_times_for(day, schedule)]
+    if include_late_previous_day:
+        previous = day - timedelta(days=1)
+        late = [meal_window(previous, t) for t in effective_times_for(previous, schedule)]
+        slots = [s for s in late if s[2] > day] + slots
+    return slots
 
 
 def apply_override(result, override):
     """
-    Layers a manual correction (see OverrideRepository / data/overrides.json, written by the
-    Rails app's MealDetail page) on top of an auto-detected result. Keeps whatever events/
-    photos the pipeline actually found — a correction shouldn't make real snapshots
-    disappear from the app — but the ate/cat/bowl/mismatch/diners verdict itself comes from
-    the override, and _no_coverage is forced off: a human confirming the outcome makes "did
-    we even watch this window" moot. This is what makes an override stick across every future
-    cron tick instead of being silently clobbered by the next run (main() used to do
-    `history[key] = result` unconditionally, with no way to know a slot had been hand-corrected).
+    Layers a manual correction (written by the app's meal detail page) over an auto-detected
+    result. Keeps the detected events so their photos stay visible, but the verdict comes from
+    the override. Re-applied on every run so the correction is never clobbered.
     """
     diners = override.get("diners") or []
     top = diners[0] if diners else None
-    result = dict(result)
-    result["ate"] = bool(override.get("ate"))
-    result["cat"] = top["cat"] if top else None
-    result["bowl"] = top["bowl"] if top else None
-    result["mismatch"] = bool(top["mismatch"]) if top else False
-    result["diners"] = diners
-    result["manual_override"] = True
-    result["_no_coverage"] = False
-    return result
+    return {
+        **result,
+        "ate": bool(override.get("ate")),
+        "cat": top["cat"] if top else None,
+        "bowl": top["bowl"] if top else None,
+        "mismatch": bool(top["mismatch"]) if top else False,
+        "diners": diners,
+        "manual_override": True,
+    }
 
 
 def notify_missed_meal(date_str, time_str):
     """
-    Tells Rails a meal was missed so it can push a notification to subscribed phones (see
-    api/app/controllers/api/internal/notifications_controller.rb) — Rails does the actual
-    VAPID signing/send, not this script (see that controller's docstring for why). Wrapped so
-    a delivery failure here never crashes the report; returns whether it succeeded, so the
-    caller only marks the slot "notified" on success — a network hiccup just means it's
-    retried on the next 15-min cron tick instead of the notification silently getting lost.
+    Asks Rails to push a missed-meal notification. Returns whether it worked, so a failure is
+    simply retried on the next run.
     """
-    url = f"{API_URL}/api/internal/missed_meal"
     body = json.dumps({"date": date_str, "time": time_str}).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(
+        f"{API_URL}/api/internal/missed_meal",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             return 200 <= resp.getcode() < 300
     except Exception as err:
-        print(f"  (couldn't send missed-meal notification for {time_str}: {err})")
+        print(f"  (couldn't send missed-meal notification for {date_str} {time_str}: {err})")
         return False
 
 
@@ -569,64 +506,103 @@ def notify_missed_meal(date_str, time_str):
 # Main
 # ---------------------------------------------------------------------------
 
+def acquire_lock(path):
+    """
+    Holds an exclusive lock for the rest of the process, so a slow run and the next cron tick
+    can't both rewrite the history. Returns None if another run already holds it.
+    """
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    handle = open(path, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
+
+
+def analyze_slot(center, start, end, overrides, heartbeats):
+    """Returns (result, covered), or None if Frigate couldn't be queried for this slot."""
+    try:
+        details = classify_events(get_events(start.timestamp(), end.timestamp()))
+    except Exception as err:
+        print(f"{center:%Y-%m-%d %H:%M} — couldn't fetch events from Frigate ({err}), skipping")
+        return None
+
+    result = summarize_meal(center, details)
+    covered = bool(details) or has_camera_coverage(start, end, heartbeats)
+
+    override = overrides.get(f"{result['date']} {result['time']}")
+    if override is not None:
+        result = apply_override(result, override)
+        covered = True  # a human confirmed the outcome
+    return result, covered
+
+
+def record_result(history, result, covered, window_end, now):
+    key = f"{result['date']} {result['time']}"
+    if not covered:
+        # Never watched this window: leave it absent (the app shows "no data") rather than
+        # recording a confident "nobody ate".
+        history.pop(key, None)
+        return
+
+    # Carry forward the notified flag so a missed meal is pushed at most once.
+    existing = history.get(key) or {}
+    result["missed_notified"] = bool(existing.get("missed_notified"))
+
+    should_notify = (
+        not result["ate"]
+        and not result.get("manual_override")
+        and not result["missed_notified"]
+        and now >= window_end
+    )
+    if should_notify and notify_missed_meal(result["date"], result["time"]):
+        result["missed_notified"] = True
+
+    history[key] = result
+
+
 def main():
     parser = argparse.ArgumentParser(description="Feeder meal report, based on Frigate events.")
     parser.add_argument("--day", default=None, help="Day to analyze (YYYY-MM-DD). Defaults to today.")
-    parser.add_argument("--json", action="store_true", help="Also print the result as JSON on stdout.")
-    parser.add_argument("--no-history", action="store_true", help="Don't write/update the history file.")
+    parser.add_argument("--json", action="store_true", help="Also print the results as JSON.")
+    parser.add_argument("--no-history", action="store_true", help="Don't update the history file.")
     args = parser.parse_args()
 
-    day = datetime.strptime(args.day, "%Y-%m-%d") if args.day else datetime.now().replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
+    lock = None
+    if not args.no_history:
+        lock = acquire_lock(f"{HISTORY_JSON}.lock")
+        if lock is None:
+            print("another meal_report.py run is in progress, exiting")
+            return
 
-    meal_times = effective_times_for(day, load_schedule(SCHEDULE_JSON))
-    overrides = load_overrides(OVERRIDES_JSON)
-    day_key = day.strftime("%Y-%m-%d")
+    now = datetime.now()
+    if args.day:
+        day = datetime.strptime(args.day, "%Y-%m-%d")
+    else:
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if not args.no_history:
+            record_heartbeat(HEARTBEATS_JSON, now)
+
+    schedule = load_schedule(SCHEDULE_JSON)
+    overrides = load_optional_json(OVERRIDES_JSON, {})
+    heartbeats = load_heartbeats(HEARTBEATS_JSON)
+    history = None if args.no_history else load_history(HISTORY_JSON)
 
     results = []
-    no_coverage = {}  # time_str -> bool, kept out of `results` so --json never leaks it
-    window_end = {}  # time_str -> datetime, needed later to know if a window has fully closed
-    for time_str in meal_times:
-        center, start, end = meal_window(day, time_str)
-        window_end[time_str] = end
-        result = analyze_meal(center, start, end)
-        override = overrides.get(f"{day_key} {time_str}")
-        if override is not None:
-            result = apply_override(result, override)
-        print_summary(result)
-        no_coverage[time_str] = result.pop("_no_coverage", False)
+    for center, start, end in slots_to_check(day, schedule, include_late_previous_day=not args.day):
+        analyzed = analyze_slot(center, start, end, overrides, heartbeats)
+        if analyzed is None:
+            continue
+        result, covered = analyzed
+        print_summary(result, covered)
         results.append(result)
+        if history is not None:
+            record_result(history, result, covered, end, now)
 
-    if not args.no_history:
-        history = load_history(HISTORY_JSON)
-        for result in results:
-            key = f"{day_key} {result['time']}"
-            if no_coverage[result["time"]]:
-                # No camera coverage at all for this window — leave the slot absent rather
-                # than persist a confident "nobody ate" (self-heals any earlier wrong entry
-                # too, e.g. from before this check existed).
-                history.pop(key, None)
-                continue
-
-            # Carry forward whether we already pushed a missed-meal notification for this
-            # slot, so it fires at most once — not once per 15-min tick until the window
-            # rolls over to the next day's history key.
-            existing = history.get(key)
-            result["missed_notified"] = bool(existing and existing.get("missed_notified"))
-
-            window_closed = datetime.now() >= window_end[result["time"]]
-            should_notify = (
-                not result["ate"]
-                and not result.get("manual_override")  # already fully explained, no need to alert
-                and not result["missed_notified"]
-                and window_closed
-            )
-            if should_notify and notify_missed_meal(result["date"], result["time"]):
-                result["missed_notified"] = True
-
-            history[key] = result
-        save_history(HISTORY_JSON, history)
+    if history is not None:
+        write_json_atomic(HISTORY_JSON, history)
 
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))

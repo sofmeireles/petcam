@@ -16,8 +16,8 @@ For each of the last N cat events, prints:
   - the fraction of "orange" hue pixels (used in color mode)
   - the classifier's current verdict (reuses meal_report.classify_cat)
 
-Looking at these numbers next to the snapshot (use --save to keep them and open them on
-the Mac) is the fastest way to tune the thresholds to your actual cats.
+Looking at these numbers next to the snapshot (use --save to keep them and open them
+locally) is the fastest way to tune the thresholds to your actual cats.
 """
 
 import argparse
@@ -37,6 +37,7 @@ from meal_report import (  # noqa: E402
     MIN_COLOR_SATURATION,
     ORANGE_HUE_MAX,
     ORANGE_HUE_MIN,
+    ORANGE_SAT_MIN,
     classify_cat,
     event_zone,
     fetch_json,
@@ -89,7 +90,7 @@ def main():
         h, s, v = cv2.split(hsv)
         sat_signal = saturation_signal(s)
         avg_brightness = float(np.mean(v))
-        orange_mask = (h >= ORANGE_HUE_MIN) & (h <= ORANGE_HUE_MAX)
+        orange_mask = (h >= ORANGE_HUE_MIN) & (h <= ORANGE_HUE_MAX) & (s >= ORANGE_SAT_MIN)
         orange_fraction = float(np.count_nonzero(orange_mask)) / h.size
 
         cat, confidence, mode = classify_cat(img)
@@ -102,9 +103,7 @@ def main():
         )
 
         if args.save:
-            # cat can be "orange/white" — the "/" would otherwise be read as a path separator
-            # by cv2.imwrite, silently failing (returns False) because "orange/" doesn't exist
-            # as a subfolder under args.save.
+            # "orange/white" would otherwise be read as a subfolder by cv2.imwrite.
             safe_cat = (cat or "unknown").replace("/", "-")
             path = os.path.join(args.save, f"{event['id']}_{zone}_{safe_cat}.jpg")
             if not cv2.imwrite(path, img):
