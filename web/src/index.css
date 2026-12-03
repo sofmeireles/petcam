@@ -407,8 +407,18 @@ button {
   border-radius: 4px;
 }
 
-.week-grid__day--today .week-grid__pill {
-  box-shadow: 0 0 0 2px var(--text);
+.week-grid__pills {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  border-radius: 6px;
+}
+
+/* One ring around today's whole column, however many meals it has. */
+.week-grid__day--today .week-grid__pills {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 
 .week-grid__weekday {
@@ -474,7 +484,8 @@ button {
 
 /* Android draws its arrow as part of the input's native appearance; desktop Chrome as the
    calendar-picker-indicator. Both are removed. */
-.picker > input {
+.picker > input,
+.picker > select {
   -webkit-appearance: none;
   appearance: none;
   padding-right: 40px;
@@ -482,6 +493,19 @@ button {
 
 .picker > input::-webkit-calendar-picker-indicator {
   display: none;
+}
+
+/* Firefox draws its own calendar button inside date inputs, which can't be hidden — keep it
+   and drop our chevron. Except on an empty, unfocused History date jump, whose text (and so
+   Firefox's icon, drawn in the text color) is transparent — see .date-picker--empty. */
+@supports (-moz-appearance: none) {
+  .picker:has(> input[type="date"]:is(:focus, :not(.date-picker--empty)))::after {
+    display: none;
+  }
+
+  .picker > input[type="date"]:not(.date-picker--empty) {
+    padding-right: 12px;
+  }
 }
 
 .picker--small {
@@ -501,7 +525,7 @@ button {
 
 /* Desktop browsers show "dd/mm/yyyy" in an empty date input; hide it behind our own
    placeholder until the field is focused. */
-.date-picker--empty:not(:focus)::-webkit-datetime-edit {
+.date-picker--empty:not(:focus) {
   color: transparent;
 }
 
@@ -627,7 +651,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  padding: 0;
   cursor: pointer;
   flex: none;
 }
@@ -652,6 +676,17 @@ button {
   padding: 6px 12px;
   border-radius: 20px;
   background: linear-gradient(135deg, oklch(64% 0.2 15), oklch(52% 0.2 15));
+}
+
+.detail__badge--unknown {
+  color: var(--muted);
+  background: oklch(88% 0.008 90);
+}
+
+.detail__note {
+  margin: 0;
+  font-size: 12px;
+  color: #8a8175;
 }
 
 .cat-section {
@@ -1023,8 +1058,11 @@ button {
   color: var(--muted);
 }
 
-.settings-select {
+.settings-select-wrap {
   align-self: flex-start;
+}
+
+.settings-select {
   font-family: var(--font-body);
   font-size: 12px;
   border: 1px solid var(--border);
@@ -1253,6 +1291,10 @@ button {
   border-radius: var(--radius-card);
   background: rgba(0, 0, 0, 0.03);
   border: 1.5px dashed var(--border);
+}
+
+.override-form__ate input[type="checkbox"] {
+  accent-color: var(--accent);
 }
 
 .override-form__row {

@@ -14,6 +14,7 @@ export function plateLabel(bowl, t) {
 // Per-cat line under the name on meal cards and the meal detail.
 export function catSubtitle(cat, t) {
   if (!cat.ate) return t("cat.notYet");
+  if (!cat.bowl) return t("bowl.unknown");
   if (cat.mismatch) return t("cat.swapped", { bowl: plateLabel(cat.bowl, t) });
   return t("cat.usual", { bowl: plateLabel(cat.bowl, t) });
 }

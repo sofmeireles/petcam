@@ -34,13 +34,15 @@ export default function WeekOverview({ meals, today }) {
       <div className="week-grid">
         {days.map(([date, dayMeals]) => (
           <div className={`week-grid__day${date === today ? " week-grid__day--today" : ""}`} key={date}>
-            {dayMeals.map((meal) => (
-              <div
-                className="week-grid__pill"
-                key={meal.time}
-                style={{ background: pillBackground(meal, cats) }}
-              />
-            ))}
+            <div className="week-grid__pills">
+              {dayMeals.map((meal) => (
+                <div
+                  className="week-grid__pill"
+                  key={meal.time}
+                  style={{ background: pillBackground(meal, cats) }}
+                />
+              ))}
+            </div>
             <span className="week-grid__weekday">{weekdayInitial(date, locale)}</span>
           </div>
         ))}

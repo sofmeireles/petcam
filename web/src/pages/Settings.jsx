@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import PickerInput from "../components/PickerInput";
+import Select from "../components/Select";
 import Toggle from "../components/Toggle";
 import { getSchedule, saveSchedule } from "../api";
 import { LOCALES, useT } from "../i18n";
@@ -124,9 +126,7 @@ export default function Settings() {
   return (
     <section className="screen detail">
       <div className="detail__header">
-        <button type="button" className="back-btn" onClick={() => navigate(-1)} aria-label={t("common.back")}>
-          ←
-        </button>
+        <BackButton />
         <h1 className="screen__title screen__title--settings">{t("settings.title")}</h1>
       </div>
 
@@ -228,7 +228,8 @@ export default function Settings() {
 
       <div className="settings-section">
         <h2 className="settings-section__title">{t("settings.language.title")}</h2>
-        <select
+        <Select
+          wrapClassName="settings-select-wrap"
           className="settings-select"
           value={locale}
           onChange={(e) => setLocale(e.target.value)}
@@ -239,7 +240,7 @@ export default function Settings() {
               {name}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
     </section>
   );
