@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import PickerInput from "../components/PickerInput";
 import Toggle from "../components/Toggle";
 import { getSchedule, saveSchedule } from "../api";
 import { LOCALES, useT } from "../i18n";
@@ -141,7 +142,7 @@ export default function Settings() {
               {rows.map((row, i) => (
                 <div className="schedule-row" key={row.id || `new-${i}`}>
                   <div className="schedule-row__main">
-                    <input
+                    <PickerInput
                       type="time"
                       className="schedule-row__time"
                       value={row.time}
@@ -162,9 +163,19 @@ export default function Settings() {
                   {row.dated && (
                     <div className="schedule-row__temp">
                       <div className="schedule-row__range">
-                        <input type="date" value={row.from} onChange={(e) => updateRow(i, { from: e.target.value })} />
+                        <PickerInput
+                          wrapClassName="picker--small"
+                          type="date"
+                          value={row.from}
+                          onChange={(e) => updateRow(i, { from: e.target.value })}
+                        />
                         <span>{t("settings.schedule.until")}</span>
-                        <input type="date" value={row.to} onChange={(e) => updateRow(i, { to: e.target.value })} />
+                        <PickerInput
+                          wrapClassName="picker--small"
+                          type="date"
+                          value={row.to}
+                          onChange={(e) => updateRow(i, { to: e.target.value })}
+                        />
                       </div>
                       <input
                         type="text"

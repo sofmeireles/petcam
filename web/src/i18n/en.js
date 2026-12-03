@@ -33,6 +33,7 @@ export default {
 
   "history.title": "HISTORY",
   "history.todayChip": "TODAY",
+  "history.jumpTo": "Jump to a day…",
   "history.error": "Couldn't load the history.",
   "history.loadMore": "Load more",
 

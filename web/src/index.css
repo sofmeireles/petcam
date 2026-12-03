@@ -452,12 +452,81 @@ button {
   align-items: center;
 }
 
+/* Date/time inputs (components/PickerInput.jsx): the native picker arrow is hidden and
+   replaced by this chevron, so its spacing is the same on every platform. */
+.picker {
+  position: relative;
+  display: flex;
+}
+
+.picker::after {
+  content: "";
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+/* Android draws its arrow as part of the input's native appearance; desktop Chrome as the
+   calendar-picker-indicator. Both are removed. */
+.picker > input {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 40px;
+}
+
+.picker > input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.picker--small {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker--small::after {
+  right: 10px;
+  width: 5px;
+  height: 5px;
+}
+
+.date-picker-wrap {
+  flex: 1;
+}
+
+/* Desktop browsers show "dd/mm/yyyy" in an empty date input; hide it behind our own
+   placeholder until the field is focused. */
+.date-picker--empty:not(:focus)::-webkit-datetime-edit {
+  color: transparent;
+}
+
+.date-picker-wrap:focus-within .date-picker-wrap__placeholder {
+  display: none;
+}
+
+.date-picker-wrap__placeholder {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .date-picker {
   flex: 1;
+  min-width: 0;
   font-family: var(--font-body);
   font-weight: 700;
   font-size: 12px;
-  padding: 9px 14px;
+  padding: 9px 16px;
   border-radius: 20px;
   border: 1.5px solid var(--border);
   background: #fff;
@@ -480,18 +549,6 @@ button {
   box-shadow: 0 0 0 3px oklch(58% 0.19 15 / 0.15);
 }
 
-.date-picker::-webkit-calendar-picker-indicator {
-  cursor: pointer;
-  border-radius: 6px;
-  padding: 3px;
-  opacity: 0.65;
-  transition: opacity 0.15s;
-}
-
-.date-picker::-webkit-calendar-picker-indicator:hover {
-  opacity: 1;
-  background: oklch(58% 0.19 15 / 0.1);
-}
 
 .hoje-chip {
   flex: none;
@@ -1045,7 +1102,7 @@ button {
   font-size: 20px;
   border: none;
   border-radius: 9px;
-  padding: 8px 16px 8px 12px;
+  padding: 8px 12px;
   color: var(--text);
   background: #fff;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
@@ -1053,18 +1110,6 @@ button {
   color-scheme: light;
 }
 
-.schedule-row__time::-webkit-calendar-picker-indicator {
-  cursor: pointer;
-  opacity: 0.65;
-  border-radius: 6px;
-  padding: 3px;
-  margin-left: 10px;
-  transition: opacity 0.15s;
-}
-
-.schedule-row__time::-webkit-calendar-picker-indicator:hover {
-  opacity: 1;
-}
 
 .schedule-row__remove {
   margin-left: auto;
@@ -1101,15 +1146,10 @@ button {
   font-size: 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 7px 6px;
+  padding: 7px 26px 7px 8px;
   background: #fff;
 }
 
-.schedule-row__range input[type="date"]::-webkit-calendar-picker-indicator {
-  margin-right: 4px;
-  padding: 2px;
-  cursor: pointer;
-}
 
 .schedule-row__note {
   width: 100%;

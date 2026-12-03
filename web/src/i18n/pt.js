@@ -32,6 +32,7 @@ export default {
 
   "history.title": "HISTÓRICO",
   "history.todayChip": "HOJE",
+  "history.jumpTo": "Ir para um dia…",
   "history.error": "Não consegui carregar o histórico.",
   "history.loadMore": "Ver mais",
 

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import CatAvatar from "../components/CatAvatar";
 import GearButton from "../components/GearButton";
 import MealCard from "../components/MealCard";
+import PickerInput from "../components/PickerInput";
 import { CATS } from "../cats";
 import { getMeals } from "../api";
 import { groupByDate, isoDaysAgo, parseISODate, todayISO } from "../dates";
@@ -16,6 +17,7 @@ export default function History() {
   const [daysBack, setDaysBack] = useState(WINDOW_DAYS);
   const [meals, setMeals] = useState(null);
   const [error, setError] = useState(null);
+  const [picked, setPicked] = useState("");
   const dayRefs = useRef(new Map());
   const pendingScrollTo = useRef(null);
   const today = todayISO();
@@ -49,6 +51,7 @@ export default function History() {
 
   function handleDatePick(e) {
     const val = e.target.value;
+    setPicked(val);
     if (!val) return;
     const offset = Math.round((new Date(today) - new Date(val)) / 86_400_000);
     if (offset > daysBack - 1) {
@@ -73,7 +76,17 @@ export default function History() {
       </header>
 
       <div className="jump-row">
-        <input type="date" className="date-picker" max={today} onChange={handleDatePick} />
+        {/* Our own placeholder: an empty date input renders blank on Android. */}
+        <PickerInput
+          wrapClassName="date-picker-wrap"
+          type="date"
+          className={picked ? "date-picker" : "date-picker date-picker--empty"}
+          max={today}
+          value={picked}
+          onChange={handleDatePick}
+        >
+          {!picked && <span className="date-picker-wrap__placeholder">{t("history.jumpTo")}</span>}
+        </PickerInput>
         <Link className="hoje-chip" to="/">
           {t("history.todayChip")}
         </Link>
